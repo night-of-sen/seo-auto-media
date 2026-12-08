@@ -12,47 +12,71 @@ on:
         required: true
         type: string
       payload_b64:
-        description: 'Base64-encoded JSON storyboard payload (<=30s)'
+        description: 'Base64-encoded JSON storyboard & first-party site context payload (<=30s)'
         required: true
         type: string
 
 jobs:
   render-1080p:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install FFmpeg & fonts
+      - name: Install FFmpeg, fonts & Chromium system deps
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
 
-      - name: Install Python render dependencies
+      - name: Install Node (Remotion + Playwright) & Python (Edge-TTS) dependencies
         run: |
-          pip install --quiet edge-tts httpx boto3
+          npm install --no-audit --no-fund
+          npx playwright install chromium --with-deps
+          pip install --quiet edge-tts boto3
 
-      - name: Render 1080p <=30s short video
+      - name: Capture 100% first-party site screenshots & images (Playwright)
         env:
           RENDER_JOB_ID: ${{ inputs.job_id }}
           RENDER_SITE_ID: ${{ inputs.site_id }}
           RENDER_PAYLOAD_B64: ${{ inputs.payload_b64 }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
-          python3 scripts/cloud-render/render_video.py
+          node scripts/capture_site.mjs
+
+      - name: Synthesize Edge-TTS voiceover & word-level timestamps
+        env:
+          RENDER_JOB_ID: ${{ inputs.job_id }}
+          RENDER_SITE_ID: ${{ inputs.site_id }}
+          RENDER_PAYLOAD_B64: ${{ inputs.payload_b64 }}
+        run: |
+          python3 scripts/tts_with_timings.py
+
+      - name: Assemble Remotion props & render 1080p <=30s MP4
+        env:
+          RENDER_JOB_ID: ${{ inputs.job_id }}
+          RENDER_SITE_ID: ${{ inputs.site_id }}
+          RENDER_PAYLOAD_B64: ${{ inputs.payload_b64 }}
+        run: |
+          node scripts/build_props.mjs
+          mkdir -p /tmp/seo-render
+          npx remotion render remotion/index.js SeoShortVideo "/tmp/seo-render/${RENDER_JOB_ID}.mp4" \
+            --props=/tmp/seo-render/props.json \
+            --codec=h264 \
+            --crf=22 \
+            --concurrency=4 \
+            --log=info
 
       - name: Publish MP4 to GitHub Release (zero-config free CDN when R2 is omitted)
         if: env.R2_PUBLIC_BASE_URL == ''

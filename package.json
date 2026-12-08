@@ -1,0 +1,16 @@
+{
+  "name": "seo-auto-media",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Stateless Remotion + Playwright cloud video renderer (100% first-party site capture, <=30s)",
+  "scripts": {
+    "render": "remotion render remotion/index.js SeoShortVideo"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.280",
+    "playwright": "^1.51.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.280"
+  }
+}
