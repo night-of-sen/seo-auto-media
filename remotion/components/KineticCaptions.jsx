@@ -61,7 +61,7 @@ export const KineticCaptions = ({ words = [], accentColor = '#38bdf8', isLandsca
           flexWrap: 'wrap',
           justifyContent: 'center',
           alignItems: 'center',
-          gap: isLandscape ? 14 : 12,
+          gap: isLandscape ? 20 : 18,
           maxWidth: '100%',
         }}
       >
@@ -74,10 +74,10 @@ export const KineticCaptions = ({ words = [], accentColor = '#38bdf8', isLandsca
                 fontFamily: '"DejaVu Sans", system-ui, -apple-system, sans-serif',
                 fontSize: isLandscape ? 44 : 46,
                 fontWeight: 900,
-                letterSpacing: '-0.01em',
+                letterSpacing: '0.01em',
                 lineHeight: 1.15,
                 color: isCurrent ? accentColor : '#f8fafc',
-                transform: isCurrent ? 'scale(1.08)' : 'scale(1)',
+                transform: isCurrent ? 'scale(1.05)' : 'scale(1)',
                 textShadow: isCurrent
                   ? `0 0 18px ${accentColor}88, 0 3px 8px rgba(0,0,0,0.8)`
                   : '0 3px 8px rgba(0,0,0,0.85)',
