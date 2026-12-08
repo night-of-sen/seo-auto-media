@@ -72,6 +72,7 @@ jobs:
           node scripts/build_props.mjs
           mkdir -p /tmp/seo-render
           npx remotion render remotion/index.js SeoShortVideo "/tmp/seo-render/${RENDER_JOB_ID}.mp4" \
+            --public-dir=remotion/public \
             --props=/tmp/seo-render/props.json \
             --codec=h264 \
             --crf=22 \
