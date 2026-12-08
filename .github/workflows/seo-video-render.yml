@@ -1,0 +1,73 @@
+name: SEO Auto Cloud Video Render (Track 1)
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Unique render job ID'
+        required: true
+        type: string
+      site_id:
+        description: 'Target site ID'
+        required: true
+        type: string
+      payload_b64:
+        description: 'Base64-encoded JSON storyboard payload (<=30s)'
+        required: true
+        type: string
+
+jobs:
+  render-1080p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install FFmpeg & fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Install Python render dependencies
+        run: |
+          pip install --quiet edge-tts httpx boto3
+
+      - name: Render 1080p <=30s short video
+        env:
+          RENDER_JOB_ID: ${{ inputs.job_id }}
+          RENDER_SITE_ID: ${{ inputs.site_id }}
+          RENDER_PAYLOAD_B64: ${{ inputs.payload_b64 }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+        run: |
+          python3 scripts/cloud-render/render_video.py
+
+      - name: Publish MP4 to GitHub Release (zero-config free CDN when R2 is omitted)
+        if: env.R2_PUBLIC_BASE_URL == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RENDER_JOB_ID: ${{ inputs.job_id }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+        run: |
+          set -e
+          MP4="/tmp/seo-render/${RENDER_JOB_ID}.mp4"
+          if [ ! -f "$MP4" ]; then
+            echo "Rendered MP4 not found: $MP4"
+            exit 1
+          fi
+          gh release view seo-auto-videos >/dev/null 2>&1 || \
+            gh release create seo-auto-videos --title "SEO Auto Cloud Videos" --notes "Auto-hosted <=30s rendered MP4 assets managed by Ref-Counted Safe GC."
+          gh release upload seo-auto-videos "$MP4" --clobber
