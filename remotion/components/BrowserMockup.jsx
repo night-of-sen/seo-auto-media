@@ -8,7 +8,7 @@ import { Img, staticFile, useCurrentFrame, useVideoConfig, spring, interpolate }
  */
 export const BrowserMockup = ({
   imageFile,
-  isScrollStrip = false,
+  secondaryImageFile = null,
   domain = 'example.com',
   accentColor = '#38bdf8',
   isLandscape = false,
@@ -31,10 +31,14 @@ export const BrowserMockup = ({
   const chromeH = 54;
   const viewportH = Math.round(frameW * (900 / 1440)); // 602px portrait / 725px landscape
 
-  const panProgress = interpolate(frame, [12, Math.max(20, durationInFrames - 10)], [0, 1], {
+  const zoom = interpolate(frame, [0, Math.max(20, durationInFrames)], [1.0, 1.045], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
+  const half = Math.max(24, Math.floor(durationInFrames * 0.48));
+  const secondOpacity = secondaryImageFile
+    ? interpolate(frame, [half - 8, half + 8], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    : 0;
 
   return (
     <div
@@ -93,7 +97,7 @@ export const BrowserMockup = ({
         </div>
       </div>
 
-      {/* Exact 16:10 Viewport — Full-Width Uncropped Capture */}
+      {/* Exact 16:10 Viewport — Full-Width Uncropped Capture with Hero -> Mid Crossfade */}
       <div
         style={{
           width: '100%',
@@ -106,23 +110,30 @@ export const BrowserMockup = ({
         {imageFile ? (
           <Img
             src={staticFile(imageFile)}
-            style={
-              isScrollStrip
-                ? {
-                    width: '100%',
-                    height: 'auto',
-                    display: 'block',
-                    transform: `translateY(${interpolate(panProgress, [0, 1], [0, -34])}%)`,
-                  }
-                : {
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'contain',
-                    objectPosition: 'top center',
-                    display: 'block',
-                    transform: `scale(${interpolate(panProgress, [0, 1], [1.0, 1.04])})`,
-                  }
-            }
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'top center',
+              transform: `scale(${zoom})`,
+            }}
+          />
+        ) : null}
+        {secondaryImageFile ? (
+          <Img
+            src={staticFile(secondaryImageFile)}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'top center',
+              opacity: secondOpacity,
+              transform: `scale(${zoom})`,
+            }}
           />
         ) : null}
         {/* Crisp glass sheen */}
@@ -130,7 +141,7 @@ export const BrowserMockup = ({
           style={{
             position: 'absolute',
             inset: 0,
-            background: 'linear-gradient(135deg, rgba(255,255,255,0.06) 0%, transparent 38%)',
+            background: 'linear-gradient(135deg, rgba(255,255,255,0.05) 0%, transparent 38%)',
             pointerEvents: 'none',
           }}
         />

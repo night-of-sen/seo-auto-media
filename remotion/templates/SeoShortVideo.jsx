@@ -195,7 +195,7 @@ const HookScene = ({ hookHeadline, hookKicker, siteName, domain, bgImage, theme,
 /* Scene 1: Real Uncropped Website Showcase (BrowserMockup + Live Metric Pill) */
 const SiteProofScene = ({
   browserImage,
-  isScrollStrip,
+  secondaryBrowserImage,
   bgImage,
   domain,
   scene,
@@ -252,7 +252,7 @@ const SiteProofScene = ({
 
         <BrowserMockup
           imageFile={browserImage}
-          isScrollStrip={isScrollStrip}
+          secondaryImageFile={secondaryBrowserImage}
           domain={domain}
           accentColor={theme.accent}
           isLandscape={isLandscape}
@@ -623,10 +623,9 @@ export const SeoShortVideo = (props) => {
   const totalScenes = scenes.length;
   const imgPool = props.extractedImages || [];
   const shotPool = props.screenshots || [];
-  const stripPool = props.scrollStrips || [];
   const heroBg = imgPool[0] || shotPool[0] || null;
-  const browserImage = stripPool[0] || shotPool[0] || heroBg;
-  const isScrollStrip = stripPool.length > 0;
+  const browserImage = shotPool[0] || heroBg;
+  const secondaryBrowserImage = shotPool.length > 1 ? shotPool[1] : null;
   const progressPct = Math.min(100, (frame / Math.max(1, durationInFrames - 1)) * 100);
 
   return (
@@ -646,6 +645,10 @@ export const SeoShortVideo = (props) => {
             ? durationInFrames
             : Math.min(durationInFrames, Math.max(fromFrame + 18, Math.round(Number(sc.endSec || 0) * fps)));
         const durFrames = Math.max(18, endFrame - fromFrame);
+        const spotlightImg =
+          imgPool.length > 1
+            ? imgPool[(idx - 1) % imgPool.length]
+            : (imgPool[0] || shotPool[1] || shotPool[0] || null);
 
         return (
           <Sequence key={idx} from={fromFrame} durationInFrames={durFrames}>
@@ -655,7 +658,7 @@ export const SeoShortVideo = (props) => {
                 hookKicker={props.hookKicker || theme.badgeLabel}
                 siteName={props.siteName}
                 domain={props.domain}
-                bgImage={sc.imageFile || heroBg}
+                bgImage={heroBg}
                 theme={theme}
                 isLandscape={isLandscape}
                 durationInFrames={durFrames}
@@ -666,7 +669,7 @@ export const SeoShortVideo = (props) => {
                 domain={props.domain}
                 ctaLabel={props.ctaLabel || theme.ctaLabel}
                 trustChips={props.trustChips || []}
-                bgImage={imgPool[imgPool.length - 1] || heroBg}
+                bgImage={imgPool[imgPool.length - 1] || shotPool[shotPool.length - 1] || heroBg}
                 theme={theme}
                 isLandscape={isLandscape}
                 durationInFrames={durFrames}
@@ -674,7 +677,7 @@ export const SeoShortVideo = (props) => {
             ) : idx === 1 && browserImage ? (
               <SiteProofScene
                 browserImage={browserImage}
-                isScrollStrip={isScrollStrip}
+                secondaryBrowserImage={secondaryBrowserImage}
                 bgImage={heroBg}
                 domain={props.domain}
                 scene={sc}
@@ -686,7 +689,7 @@ export const SeoShortVideo = (props) => {
               />
             ) : (
               <SpotlightScene
-                scene={{ ...sc, imageFile: sc.imageFile || imgPool[idx % Math.max(1, imgPool.length)] || heroBg }}
+                scene={{ ...sc, imageFile: spotlightImg }}
                 sceneNumber={idx + 1}
                 totalScenes={totalScenes}
                 theme={theme}

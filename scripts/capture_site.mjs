@@ -174,7 +174,7 @@ async function main() {
               }
             }).catch(() => {});
 
-            // Capture crisp 1440x900 hero view
+            // Capture crisp 1440x900 hero view (never resize height to 2100px, which stretches 100vh banners!)
             const heroFile = `site_${target.tag}_hero.jpg`;
             const heroPath = path.join(MEDIA_DIR, heroFile);
             await page.screenshot({ path: heroPath, type: 'jpeg', quality: 90, fullPage: false });
@@ -186,28 +186,10 @@ async function main() {
               fs.rmSync(heroPath, { force: true });
             }
 
-            // Capture a genuine tall scroll strip (max 2100px tall) for smooth BrowserMockup scrolling
+            // Capture distinct mid-page view (well below the hero fold) at exact 1440x900
             const docHeight = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)).catch(() => 900);
-            if (docHeight >= 1450) {
-              const clipH = Math.min(2100, docHeight);
-              const stripFile = `site_${target.tag}_strip.jpg`;
-              const stripPath = path.join(MEDIA_DIR, stripFile);
-              await page.setViewportSize({ width: 1440, height: clipH });
-              await page.waitForTimeout(500);
-              await page.screenshot({
-                path: stripPath,
-                type: 'jpeg',
-                quality: 86,
-                fullPage: false,
-              });
-              scrollStrips.push(`media/${stripFile}`);
-              await page.setViewportSize({ width: 1440, height: 900 });
-              await page.waitForTimeout(300);
-            }
-
-            // Capture distinct mid-page view (well below the hero fold)
-            if (docHeight >= 1800) {
-              const scrollTarget = Math.min(1100, Math.round(docHeight * 0.42));
+            if (docHeight >= 1500) {
+              const scrollTarget = Math.min(1150, Math.max(850, Math.round(docHeight * 0.36)));
               await page.evaluate((y) => window.scrollTo(0, y), scrollTarget);
               await page.waitForTimeout(1000);
               const midFile = `site_${target.tag}_mid.jpg`;
@@ -235,21 +217,21 @@ async function main() {
                 const lower = src.toLowerCase();
                 const altLower = String(img.alt || '').toLowerCase();
                 if (
-                  /(logo|icon|avatar|gravatar|sprite|badge|emoji|flag|qr|payment|visa|mastercard|banner-bg|blank|spacer|pixel|skyline|pearl)/.test(lower) ||
-                  /(logo|icon|avatar|flag)/.test(altLower) ||
+                  /(logo|icon|avatar|gravatar|sprite|badge|emoji|flag|qr|payment|visa|mastercard|blank|spacer|pixel|skyline|pearl|water.?tower)/.test(lower) ||
+                  /(logo|icon|avatar|flag|qr)/.test(altLower) ||
                   lower.endsWith('.svg') ||
                   lower.endsWith('.gif')
                 ) {
                   continue;
                 }
-                const w = img.naturalWidth || 0;
-                const h = img.naturalHeight || 0;
+                const w = img.naturalWidth || img.width || 0;
+                const h = img.naturalHeight || img.height || 0;
                 const ratio = h > 0 ? w / h : 0;
-                if (w >= 480 && h >= 300 && ratio >= 0.65 && ratio <= 2.2) {
+                if (w >= 400 && h >= 240 && ratio >= 0.65 && ratio <= 2.4) {
                   results.push({ src, area: w * h, isArticle });
                 }
               }
-              return results.sort((a, b) => b.area - a.area).slice(0, 8);
+              return results.sort((a, b) => b.area - a.area).slice(0, 10);
             }, target.tag === 'article');
 
             for (const item of domImgs) {
@@ -289,15 +271,15 @@ async function main() {
     }
   }
 
-  // 3. Fallback: if target site timed out or yielded <2 images, fetch relevant HD Creative Commons photography via Wikimedia/Openverse
-  if (extractedImages.length < 2) {
+  // 3. Fallback: ONLY if first-party capture yielded ZERO images, pull strictly vetted HD Wikimedia photography
+  if (extractedImages.length === 0) {
     const scenes = Array.isArray(payload.storyboard?.scenes) ? payload.storyboard.scenes : [];
     const fallbackQueries = scenes
       .map((s) => String(s.visual_query || payload.title || '').trim())
       .filter(Boolean);
     if (fallbackQueries.length === 0) fallbackQueries.push(String(payload.title || 'modern engineering technology'));
 
-    for (let qi = 0; qi < fallbackQueries.length && extractedImages.length < 4; qi++) {
+    for (let qi = 0; qi < fallbackQueries.length && extractedImages.length < 3; qi++) {
       const q = fallbackQueries[qi]
         .replace(/[^a-zA-Z0-9\s]/g, ' ')
         .split(/\s+/)
@@ -307,14 +289,18 @@ async function main() {
       if (!q) continue;
 
       try {
-        const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q + ' filetype:bitmap')}&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
+        const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q + ' filetype:bitmap')}&gsrlimit=10&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
         const resp = await fetch(apiUrl, {
           headers: { 'User-Agent': 'SEOAutoMediaWorker/3.0 (https://github.com/night-of-sen/seo-auto-media)' },
         });
         if (resp.ok) {
           const pages = Object.values((await resp.json())?.query?.pages || {});
           for (const p of pages) {
-            if (extractedImages.length >= 4) break;
+            if (extractedImages.length >= 3) break;
+            const titleLower = String(p.title || '').toLowerCase();
+            if (/(water.?tower|tower|bush|tree|flower|monument|statue|map|chart|diagram|logo|flag|portrait|old|19\d\d|18\d\d|abandoned|ruin)/.test(titleLower)) {
+              continue;
+            }
             const info = (p.imageinfo || [])[0];
             if (!info) continue;
             const mime = String(info.mime || '');
@@ -323,7 +309,7 @@ async function main() {
             const h = Number(info.height || 0);
             if (!url.startsWith('https://') || seenUrls.has(url)) continue;
             if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
-            if (w > 0 && h > 0 && (w < 600 || h < 400 || w / h < 0.65 || w / h > 2.2)) continue;
+            if (w > 0 && h > 0 && (w < 800 || h < 500 || w / h < 0.75 || w / h > 2.0)) continue;
             seenUrls.add(url);
             const dest = path.join(MEDIA_DIR, `stock_${qi}_${extractedImages.length}.jpg`);
             if (await downloadImage(url, dest)) {
