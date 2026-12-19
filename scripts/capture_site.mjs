@@ -157,109 +157,112 @@ async function main() {
       const candidateImgUrls = [];
 
       for (const target of urlsToVisit) {
-        try {
-          console.log(`[capture] Visiting ${target.tag}: ${target.url}`);
-          await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 22_000 });
-          await page.waitForTimeout(2400);
-          await dismissPopups(page);
-          await page.waitForTimeout(600);
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            console.log(`[capture] Visiting ${target.tag} (attempt ${attempt}): ${target.url}`);
+            await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: attempt === 1 ? 30_000 : 42_000 });
+            await page.waitForTimeout(2600);
+            await dismissPopups(page);
+            await page.waitForTimeout(600);
 
-          // Wait briefly for lazy images/fonts to settle
-          await page.evaluate(() => document.fonts?.ready).catch(() => {});
+            await page.evaluate(() => document.fonts?.ready).catch(() => {});
 
-          // Hide sticky cookie bars or chat bubbles if any
-          await page.evaluate(() => {
-            for (const el of document.querySelectorAll('[id*="cookie"], [class*="cookie"], [class*="chat-widget"], [id*="intercom"], [class*="crisp"]')) {
-              el.style.setProperty('display', 'none', 'important');
-            }
-          }).catch(() => {});
+            // Hide sticky cookie bars or chat bubbles if any
+            await page.evaluate(() => {
+              for (const el of document.querySelectorAll('[id*="cookie"], [class*="cookie"], [class*="chat-widget"], [id*="intercom"], [class*="crisp"]')) {
+                el.style.setProperty('display', 'none', 'important');
+              }
+            }).catch(() => {});
 
-          // Capture crisp 1440x900 hero view
-          const heroFile = `site_${target.tag}_hero.jpg`;
-          const heroPath = path.join(MEDIA_DIR, heroFile);
-          await page.screenshot({ path: heroPath, type: 'jpeg', quality: 90, fullPage: false });
-          const heroHash = md5File(heroPath);
-          if (heroHash && !seenHashes.has(heroHash)) {
-            seenHashes.add(heroHash);
-            screenshots.push(`media/${heroFile}`);
-          } else {
-            fs.rmSync(heroPath, { force: true });
-          }
-
-          // Capture a genuine tall scroll strip (max 2100px tall) for smooth BrowserMockup scrolling
-          const docHeight = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)).catch(() => 900);
-          if (docHeight >= 1450) {
-            const clipH = Math.min(2100, docHeight);
-            const stripFile = `site_${target.tag}_strip.jpg`;
-            const stripPath = path.join(MEDIA_DIR, stripFile);
-            await page.setViewportSize({ width: 1440, height: clipH });
-            await page.waitForTimeout(500);
-            await page.screenshot({
-              path: stripPath,
-              type: 'jpeg',
-              quality: 86,
-              fullPage: false,
-            });
-            scrollStrips.push(`media/${stripFile}`);
-            await page.setViewportSize({ width: 1440, height: 900 });
-            await page.waitForTimeout(300);
-          }
-
-          // Capture distinct mid-page view (well below the hero fold)
-          if (docHeight >= 1800) {
-            const scrollTarget = Math.min(1100, Math.round(docHeight * 0.42));
-            await page.evaluate((y) => window.scrollTo(0, y), scrollTarget);
-            await page.waitForTimeout(1000);
-            const midFile = `site_${target.tag}_mid.jpg`;
-            const midPath = path.join(MEDIA_DIR, midFile);
-            await page.screenshot({ path: midPath, type: 'jpeg', quality: 88, fullPage: false });
-            const midHash = md5File(midPath);
-            if (midHash && !seenHashes.has(midHash)) {
-              seenHashes.add(midHash);
-              screenshots.push(`media/${midFile}`);
+            // Capture crisp 1440x900 hero view
+            const heroFile = `site_${target.tag}_hero.jpg`;
+            const heroPath = path.join(MEDIA_DIR, heroFile);
+            await page.screenshot({ path: heroPath, type: 'jpeg', quality: 90, fullPage: false });
+            const heroHash = md5File(heroPath);
+            if (heroHash && !seenHashes.has(heroHash)) {
+              seenHashes.add(heroHash);
+              screenshots.push(`media/${heroFile}`);
             } else {
-              fs.rmSync(midPath, { force: true });
+              fs.rmSync(heroPath, { force: true });
             }
-          }
 
-          // Extract genuine high-res images prioritizing article content area
-          const domImgs = await page.evaluate((isArticle) => {
-            const scope = isArticle
-              ? (document.querySelector('article, main, .entry-content, .post-content') || document)
-              : document;
-            const imgs = Array.from(scope.querySelectorAll('img'));
-            const results = [];
-            for (const img of imgs) {
-              const src = img.currentSrc || img.src || '';
-              if (!src || !src.startsWith('http')) continue;
-              const lower = src.toLowerCase();
-              const altLower = String(img.alt || '').toLowerCase();
-              if (
-                /(logo|icon|avatar|gravatar|sprite|badge|emoji|flag|qr|payment|visa|mastercard|banner-bg|blank|spacer|pixel|skyline|pearl)/.test(lower) ||
-                /(logo|icon|avatar|flag)/.test(altLower) ||
-                lower.endsWith('.svg') ||
-                lower.endsWith('.gif')
-              ) {
-                continue;
-              }
-              const w = img.naturalWidth || 0;
-              const h = img.naturalHeight || 0;
-              const ratio = h > 0 ? w / h : 0;
-              if (w >= 480 && h >= 300 && ratio >= 0.65 && ratio <= 2.2) {
-                results.push({ src, area: w * h, isArticle });
-              }
+            // Capture a genuine tall scroll strip (max 2100px tall) for smooth BrowserMockup scrolling
+            const docHeight = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)).catch(() => 900);
+            if (docHeight >= 1450) {
+              const clipH = Math.min(2100, docHeight);
+              const stripFile = `site_${target.tag}_strip.jpg`;
+              const stripPath = path.join(MEDIA_DIR, stripFile);
+              await page.setViewportSize({ width: 1440, height: clipH });
+              await page.waitForTimeout(500);
+              await page.screenshot({
+                path: stripPath,
+                type: 'jpeg',
+                quality: 86,
+                fullPage: false,
+              });
+              scrollStrips.push(`media/${stripFile}`);
+              await page.setViewportSize({ width: 1440, height: 900 });
+              await page.waitForTimeout(300);
             }
-            return results.sort((a, b) => b.area - a.area).slice(0, 8);
-          }, target.tag === 'article');
 
-          for (const item of domImgs) {
-            if (!seenUrls.has(item.src)) {
-              seenUrls.add(item.src);
-              candidateImgUrls.push(item.src);
+            // Capture distinct mid-page view (well below the hero fold)
+            if (docHeight >= 1800) {
+              const scrollTarget = Math.min(1100, Math.round(docHeight * 0.42));
+              await page.evaluate((y) => window.scrollTo(0, y), scrollTarget);
+              await page.waitForTimeout(1000);
+              const midFile = `site_${target.tag}_mid.jpg`;
+              const midPath = path.join(MEDIA_DIR, midFile);
+              await page.screenshot({ path: midPath, type: 'jpeg', quality: 88, fullPage: false });
+              const midHash = md5File(midPath);
+              if (midHash && !seenHashes.has(midHash)) {
+                seenHashes.add(midHash);
+                screenshots.push(`media/${midFile}`);
+              } else {
+                fs.rmSync(midPath, { force: true });
+              }
             }
+
+            // Extract genuine high-res images prioritizing article content area
+            const domImgs = await page.evaluate((isArticle) => {
+              const scope = isArticle
+                ? (document.querySelector('article, main, .entry-content, .post-content') || document)
+                : document;
+              const imgs = Array.from(scope.querySelectorAll('img'));
+              const results = [];
+              for (const img of imgs) {
+                const src = img.currentSrc || img.src || '';
+                if (!src || !src.startsWith('http')) continue;
+                const lower = src.toLowerCase();
+                const altLower = String(img.alt || '').toLowerCase();
+                if (
+                  /(logo|icon|avatar|gravatar|sprite|badge|emoji|flag|qr|payment|visa|mastercard|banner-bg|blank|spacer|pixel|skyline|pearl)/.test(lower) ||
+                  /(logo|icon|avatar|flag)/.test(altLower) ||
+                  lower.endsWith('.svg') ||
+                  lower.endsWith('.gif')
+                ) {
+                  continue;
+                }
+                const w = img.naturalWidth || 0;
+                const h = img.naturalHeight || 0;
+                const ratio = h > 0 ? w / h : 0;
+                if (w >= 480 && h >= 300 && ratio >= 0.65 && ratio <= 2.2) {
+                  results.push({ src, area: w * h, isArticle });
+                }
+              }
+              return results.sort((a, b) => b.area - a.area).slice(0, 8);
+            }, target.tag === 'article');
+
+            for (const item of domImgs) {
+              if (!seenUrls.has(item.src)) {
+                seenUrls.add(item.src);
+                candidateImgUrls.push(item.src);
+              }
+            }
+            break; // succeeded
+          } catch (err) {
+            console.warn(`[capture] Failed ${target.url} (attempt ${attempt}): ${err.message}`);
+            if (attempt === 2) break;
           }
-        } catch (err) {
-          console.warn(`[capture] Failed ${target.url}: ${err.message}`);
         }
       }
 
@@ -283,6 +286,60 @@ async function main() {
       console.warn(`[capture] Playwright error: ${err.message}`);
     } finally {
       if (browser) await browser.close().catch(() => {});
+    }
+  }
+
+  // 3. Fallback: if target site timed out or yielded <2 images, fetch relevant HD Creative Commons photography via Wikimedia/Openverse
+  if (extractedImages.length < 2) {
+    const scenes = Array.isArray(payload.storyboard?.scenes) ? payload.storyboard.scenes : [];
+    const fallbackQueries = scenes
+      .map((s) => String(s.visual_query || payload.title || '').trim())
+      .filter(Boolean);
+    if (fallbackQueries.length === 0) fallbackQueries.push(String(payload.title || 'modern engineering technology'));
+
+    for (let qi = 0; qi < fallbackQueries.length && extractedImages.length < 4; qi++) {
+      const q = fallbackQueries[qi]
+        .replace(/[^a-zA-Z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3)
+        .slice(0, 4)
+        .join(' ');
+      if (!q) continue;
+
+      try {
+        const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q + ' filetype:bitmap')}&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json`;
+        const resp = await fetch(apiUrl, {
+          headers: { 'User-Agent': 'SEOAutoMediaWorker/3.0 (https://github.com/night-of-sen/seo-auto-media)' },
+        });
+        if (resp.ok) {
+          const pages = Object.values((await resp.json())?.query?.pages || {});
+          for (const p of pages) {
+            if (extractedImages.length >= 4) break;
+            const info = (p.imageinfo || [])[0];
+            if (!info) continue;
+            const mime = String(info.mime || '');
+            const url = String(info.thumburl || info.url || '');
+            const w = Number(info.width || 0);
+            const h = Number(info.height || 0);
+            if (!url.startsWith('https://') || seenUrls.has(url)) continue;
+            if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
+            if (w > 0 && h > 0 && (w < 600 || h < 400 || w / h < 0.65 || w / h > 2.2)) continue;
+            seenUrls.add(url);
+            const dest = path.join(MEDIA_DIR, `stock_${qi}_${extractedImages.length}.jpg`);
+            if (await downloadImage(url, dest)) {
+              const hash = md5File(dest);
+              if (hash && !seenHashes.has(hash)) {
+                seenHashes.add(hash);
+                extractedImages.push(`media/${path.basename(dest)}`);
+                break;
+              }
+              fs.rmSync(dest, { force: true });
+            }
+          }
+        }
+      } catch {
+        // non-fatal
+      }
     }
   }
 

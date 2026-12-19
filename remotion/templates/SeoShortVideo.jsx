@@ -344,12 +344,29 @@ const SpotlightScene = ({ scene, sceneNumber, totalScenes, theme, isLandscape, d
         }}
       />
 
+      {/* Ambient light orb when background image is absent or dim */}
+      {!scene.imageFile ? (
+        <div
+          style={{
+            position: 'absolute',
+            width: 780,
+            height: 780,
+            borderRadius: '50%',
+            background: `radial-gradient(circle, ${theme.accent}2e 0%, transparent 68%)`,
+            top: '18%',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            filter: 'blur(40px)',
+          }}
+        />
+      ) : null}
+
       {/* Single Focused Frosted Glass Spotlight Card */}
       <AbsoluteFill
         style={{
-          justifyContent: 'flex-end',
+          justifyContent: scene.imageFile ? 'flex-end' : 'center',
           alignItems: isLandscape ? 'flex-start' : 'stretch',
-          padding: isLandscape ? '0 90px 180px' : '0 56px 320px',
+          padding: isLandscape ? '0 90px 180px' : scene.imageFile ? '0 56px 320px' : '0 56px 140px',
         }}
       >
         <div
