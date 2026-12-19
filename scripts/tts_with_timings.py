@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """
-Synthesizes Edge-TTS neural voiceover + exact millisecond WordBoundary timestamps.
+Synthesizes studio-grade per-scene Edge-TTS voiceover with:
+- Exact millisecond startSec/endSec for EVERY scene (1:1 visual sync!)
+- Clean sentence endings so words never collide across scenes
+- WordBoundary token merging (fixes orphaned '+', '%', '/', punctuation splits like '+ countries with')
+- Zero-cost procedural stereo ambient BGM pad + subtle scene-transition whoosh SFX
+- Broadcast-standard loudness normalization (-16 LUFS)
+
 Outputs:
   - remotion/public/media/voiceover.mp3
   - remotion/public/media/audio_meta.json
@@ -9,15 +15,26 @@ Outputs:
 import asyncio
 import base64
 import json
+import math
 import os
 import pathlib
+import re
+import struct
 import subprocess
 import sys
+import wave
 
 import edge_tts
 
 MEDIA_DIR = pathlib.Path("remotion/public/media")
+WORK_DIR = pathlib.Path("/tmp/seo-tts")
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+WORK_DIR.mkdir(parents=True, exist_ok=True)
+
+PAUSE_BETWEEN_SCENES_SEC = 0.22
+LEAD_IN_SEC = 0.14
+TAIL_OUT_SEC = 0.65
+SAMPLE_RATE = 44100
 
 
 def clamp_duration(raw_sec) -> int:
@@ -32,7 +49,16 @@ def clamp_duration(raw_sec) -> int:
     return 30
 
 
-def probe_duration(path: pathlib.Path, fallback: float = 15.0) -> float:
+def ensure_sentence_punct(text: str) -> str:
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return ""
+    if t[-1] not in ".?!。？！":
+        t += "."
+    return t
+
+
+def probe_duration(path: pathlib.Path, fallback: float = 4.0) -> float:
     try:
         res = subprocess.run(
             [
@@ -49,67 +75,265 @@ def probe_duration(path: pathlib.Path, fallback: float = 15.0) -> float:
             text=True,
         )
         v = float(res.stdout.strip())
-        if v > 0.5:
+        if v > 0.15:
             return v
     except Exception:
         pass
     return fallback
 
 
+def merge_orphan_tokens(words: list) -> list:
+    """Merge standalone symbols/punctuation ('+', '%', 's', ',', '.') back onto the preceding word."""
+    merged = []
+    attach_prefix_re = re.compile(r"^[+%,.;:!?\)\]]+$|^'(s|t|re|ve|ll|d|m)$")
+    for item in words:
+        tok = str(item.get("word") or "").strip()
+        if not tok:
+            continue
+        if merged and (attach_prefix_re.match(tok) or tok in ("+", "%")):
+            merged[-1]["word"] = merged[-1]["word"] + tok
+            merged[-1]["endSec"] = max(merged[-1]["endSec"], item["endSec"])
+            continue
+        if merged and merged[-1]["word"].endswith(("$", "€", "£", "¥")):
+            merged[-1]["word"] = merged[-1]["word"] + tok
+            merged[-1]["endSec"] = max(merged[-1]["endSec"], item["endSec"])
+            continue
+        merged.append({
+            "word": tok,
+            "startSec": round(float(item["startSec"]), 3),
+            "endSec": round(float(item["endSec"]), 3),
+            "sceneIndex": item.get("sceneIndex", 0),
+        })
+    return merged
+
+
+def detect_template(payload: dict) -> str:
+    blob = f"{payload.get('style_profile','')} {payload.get('site_id','')} {payload.get('domain','')}".lower()
+    if any(k in blob for k in ("game", "synthplay")):
+        return "game-arcade"
+    if any(k in blob for k in ("steel", "guoyu", "b2b", "industrial")):
+        return "b2b-industrial"
+    return "saas-dense"
+
+
+def generate_ambient_bed(dest_wav: pathlib.Path, duration_sec: float, scene_cuts: list, template: str) -> None:
+    """
+    Pure-Python copyright-free studio ambient pad + gentle scene transition whoosh cues.
+    Cost: $0. Zero external downloads.
+    """
+    total_samples = max(1, int(duration_sec * SAMPLE_RATE))
+
+    if template == "game-arcade":
+        chords = [(220.0, 261.63, 329.63, 440.0), (196.0, 246.94, 293.66, 392.0), (174.61, 220.0, 261.63, 349.23)]
+        pulse_hz = 2.0
+    elif template == "b2b-industrial":
+        chords = [(146.83, 220.0, 261.63, 329.63), (130.81, 196.0, 246.94, 293.66), (110.0, 164.81, 220.0, 261.63)]
+        pulse_hz = 0.5
+    else:
+        chords = [(130.81, 196.0, 246.94, 293.66), (174.61, 220.0, 261.63, 329.63), (146.83, 220.0, 261.63, 349.23)]
+        pulse_hz = 1.0
+
+    # Precompute deterministic subtle noise envelope for soft transition whooshes
+    seed = 1337
+    def next_noise():
+        nonlocal seed
+        seed = (1103515245 * seed + 12345) & 0x7FFFFFFF
+        return (seed / 0x7FFFFFFF) * 2.0 - 1.0
+
+    cut_times = [float(c) for c in scene_cuts if 0.3 < float(c) < duration_sec - 0.2]
+
+    with wave.open(str(dest_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+
+        frames = bytearray()
+        chord_len = 6.0
+        for i in range(total_samples):
+            t = i / SAMPLE_RATE
+            c_idx = int(t / chord_len) % len(chords)
+            freqs = chords[c_idx]
+
+            # Smooth fade-in/out master envelope
+            fade = min(1.0, t / 0.55) * min(1.0, max(0.0, (duration_sec - t) / 1.1))
+            mod = 0.88 + 0.12 * math.sin(2.0 * math.pi * pulse_hz * t)
+
+            val_l = 0.0
+            val_r = 0.0
+            for j, f in enumerate(freqs):
+                amp = 0.042 if j == 0 else 0.024
+                s1 = math.sin(2.0 * math.pi * f * t + j * 0.4)
+                s2 = math.sin(2.0 * math.pi * (f * 1.003) * t + j * 0.9)
+                val_l += amp * s1
+                val_r += amp * s2
+
+            # Soft chime / whoosh accent on scene transitions
+            sfx = 0.0
+            for ct in cut_times:
+                dt = t - (ct - 0.12)
+                if 0.0 <= dt <= 0.32:
+                    env = math.sin(math.pi * (dt / 0.32)) ** 2
+                    sfx += 0.055 * env * math.sin(2.0 * math.pi * (280.0 + 420.0 * (dt / 0.32)) * dt)
+                    sfx += 0.018 * env * next_noise()
+
+            sl = max(-1.0, min(1.0, (val_l * mod * fade) + sfx))
+            sr = max(-1.0, min(1.0, (val_r * mod * fade) + sfx))
+            frames.extend(struct.pack("<hh", int(sl * 32767), int(sr * 32767)))
+
+        wf.writeframes(frames)
+
+
+async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
+    words = []
+    comm = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
+    with open(out_mp3, "wb") as fh:
+        async for chunk in comm.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                fh.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                offset_sec = float(chunk.get("offset", 0)) / 10_000_000.0
+                dur_sec = float(chunk.get("duration", 0)) / 10_000_000.0
+                tok = str(chunk.get("text") or "").strip()
+                if tok:
+                    words.append({
+                        "word": tok,
+                        "startSec": offset_sec,
+                        "endSec": offset_sec + max(0.08, dur_sec),
+                    })
+    dur = probe_duration(out_mp3, fallback=3.5)
+    return dur, words
+
+
 async def main() -> None:
     payload = json.loads(base64.b64decode(os.environ["RENDER_PAYLOAD_B64"]).decode("utf-8"))
     max_duration = clamp_duration(payload.get("duration_seconds", 30))
     voice = str(payload.get("voice") or "en-US-AndrewNeural")
+    template = detect_template(payload)
     storyboard = payload.get("storyboard") or {}
-    scenes = storyboard.get("scenes") or []
+    raw_scenes = storyboard.get("scenes") or []
 
-    narration_parts = [str(s.get("narration") or "").strip() for s in scenes if str(s.get("narration") or "").strip()]
-    full_text = " ".join(narration_parts).strip()
-    if not full_text:
-        full_text = str(payload.get("title") or "Verified 2026 insights.").strip()
+    if not raw_scenes:
+        raw_scenes = [{"index": 1, "narration": str(payload.get("title") or "Verified 2026 insights.")}]
 
-    audio_path = MEDIA_DIR / "voiceover.mp3"
-    words = []
+    # Synthesize each scene cleanly to guarantee exact 1:1 audio-to-visual sync
+    scene_timings = []
+    all_words = []
+    scene_audio_files = []
+    cursor = LEAD_IN_SEC
 
-    comm = edge_tts.Communicate(full_text, voice=voice, boundary="WordBoundary")
-    with open(audio_path, "wb") as audio_fh:
-        async for chunk in comm.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                audio_fh.write(chunk["data"])
-            elif ctype == "WordBoundary":
-                offset_sec = float(chunk.get("offset", 0)) / 10_000_000.0
-                dur_sec = float(chunk.get("duration", 0)) / 10_000_000.0
-                txt = str(chunk.get("text") or "").strip()
-                if txt and offset_sec < max_duration:
-                    words.append({
-                        "word": txt,
-                        "startSec": round(offset_sec, 3),
-                        "endSec": round(min(float(max_duration), offset_sec + max(0.08, dur_sec)), 3),
-                    })
+    # Slight crisp tempo lift for Shorts/Reels energy
+    tts_rate = "+8%" if max_duration <= 20 else "+5%"
 
-    actual_dur = probe_duration(audio_path, fallback=15.0)
-    final_dur = round(min(float(max_duration), max(6.0, actual_dur + 0.8)), 2)
+    for idx, sc in enumerate(raw_scenes):
+        txt = ensure_sentence_punct(sc.get("narration") or sc.get("caption") or "")
+        if not txt:
+            continue
+        seg_path = WORK_DIR / f"seg_{idx}.mp3"
+        seg_dur, seg_words = await synth_scene(txt, voice, tts_rate, seg_path)
 
-    # Fallback approximate word timings if edge-tts did not emit WordBoundary events
-    if not words:
-        tokens = full_text.split()
-        step = actual_dur / max(1, len(tokens))
-        for idx, tok in enumerate(tokens):
-            s = idx * step
-            e = min(final_dur, (idx + 1) * step)
-            if s < final_dur:
-                words.append({"word": tok, "startSec": round(s, 3), "endSec": round(e, 3)})
+        # Fallback word timing if Edge-TTS omitted WordBoundary
+        if not seg_words:
+            toks = txt.split()
+            step = seg_dur / max(1, len(toks))
+            seg_words = [
+                {"word": tok, "startSec": j * step, "endSec": (j + 1) * step}
+                for j, tok in enumerate(toks)
+            ]
+
+        sc_start = cursor
+        sc_end = sc_start + seg_dur
+        scene_audio_files.append((seg_path, sc_start))
+
+        for w in seg_words:
+            all_words.append({
+                "word": w["word"],
+                "startSec": round(sc_start + w["startSec"], 3),
+                "endSec": round(sc_start + w["endSec"], 3),
+                "sceneIndex": idx,
+            })
+
+        scene_timings.append({
+            "index": idx,
+            "startSec": round(sc_start, 3),
+            "endSec": round(sc_end + PAUSE_BETWEEN_SCENES_SEC * 0.65, 3),
+            "durationSec": round(seg_dur + PAUSE_BETWEEN_SCENES_SEC * 0.65, 3),
+        })
+        cursor = sc_end + PAUSE_BETWEEN_SCENES_SEC
+
+    if not scene_audio_files:
+        raise RuntimeError("No narration audio generated.")
+
+    raw_total_dur = cursor + TAIL_OUT_SEC
+    final_dur = round(min(float(max_duration), max(6.0, raw_total_dur)), 2)
+
+    # Clamp scene timings & words strictly within <=30s cap
+    for s in scene_timings:
+        s["startSec"] = round(min(final_dur - 0.5, s["startSec"]), 3)
+        s["endSec"] = round(min(final_dur, s["endSec"]), 3)
+        s["durationSec"] = round(max(0.5, s["endSec"] - s["startSec"]), 3)
+    if scene_timings:
+        scene_timings[0]["startSec"] = 0.0
+        scene_timings[-1]["endSec"] = final_dur
+        scene_timings[-1]["durationSec"] = round(final_dur - scene_timings[-1]["startSec"], 3)
+
+    merged_words = [
+        w for w in merge_orphan_tokens(all_words)
+        if w["startSec"] < final_dur - 0.1
+    ]
+    for w in merged_words:
+        w["endSec"] = round(min(final_dur, w["endSec"]), 3)
+
+    # Build ambient studio bed + transition whooshes
+    bed_wav = WORK_DIR / "ambient_bed.wav"
+    cut_points = [s["startSec"] for s in scene_timings[1:]]
+    generate_ambient_bed(bed_wav, final_dur, cut_points, template)
+
+    # Mix all speech segments + ducked ambient bed (-16 LUFS master) via FFmpeg filter_complex
+    inputs = ["-i", str(bed_wav)]
+    filter_parts = ["[0:a]lowpass=f=1200,volume=0.46[bed]"]
+    vo_labels = []
+    for i, (seg_path, start_sec) in enumerate(scene_audio_files, start=1):
+        inputs.extend(["-i", str(seg_path)])
+        delay_ms = max(0, int(round(start_sec * 1000)))
+        filter_parts.append(f"[{i}:a]adelay={delay_ms}|{delay_ms},volume=1.18[vo{i}]")
+        vo_labels.append(f"[vo{i}]")
+
+    if len(vo_labels) == 1:
+        filter_parts.append(f"{vo_labels[0]}apad=whole_dur={final_dur:.2f}[vo_all]")
+    else:
+        filter_parts.append(
+            f"{''.join(vo_labels)}amix=inputs={len(vo_labels)}:normalize=0:dropout_transition=0,apad=whole_dur={final_dur:.2f}[vo_all]"
+        )
+
+    filter_parts.append(
+        "[vo_all][bed]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[out]"
+    )
+
+    out_mp3 = MEDIA_DIR / "voiceover.mp3"
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        *inputs,
+        "-filter_complex", ";".join(filter_parts),
+        "-map", "[out]",
+        "-t", f"{final_dur:.2f}",
+        "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "48000",
+        str(out_mp3),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"FFmpeg audio mix failed: {res.stderr.strip()[:500]}")
 
     meta = {
         "durationSec": final_dur,
-        "audioDurationSec": round(actual_dur, 2),
         "maxDurationSec": max_duration,
-        "wordCount": len(words),
-        "words": words,
+        "templateType": template,
+        "wordCount": len(merged_words),
+        "scenes": scene_timings,
+        "words": merged_words,
     }
     (MEDIA_DIR / "audio_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[tts] voice={voice} audio={actual_dur:.2f}s final={final_dur:.2f}s words={len(words)}")
+    print(f"[tts] v3 voice={voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} bgm=studio_pad")
 
 
 if __name__ == "__main__":

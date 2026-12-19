@@ -55,7 +55,7 @@ jobs:
         run: |
           node scripts/capture_site.mjs
 
-      - name: Synthesize Edge-TTS voiceover & word-level timestamps
+      - name: Synthesize per-scene Edge-TTS voiceover, word timings & studio BGM pad
         env:
           RENDER_JOB_ID: ${{ inputs.job_id }}
           RENDER_SITE_ID: ${{ inputs.site_id }}
@@ -63,7 +63,7 @@ jobs:
         run: |
           python3 scripts/tts_with_timings.py
 
-      - name: Assemble Remotion props & render 1080p <=30s MP4
+      - name: Assemble Remotion v3 props & render 1080p <=30s MP4
         env:
           RENDER_JOB_ID: ${{ inputs.job_id }}
           RENDER_SITE_ID: ${{ inputs.site_id }}
@@ -75,7 +75,7 @@ jobs:
             --public-dir=remotion/public \
             --props=/tmp/seo-render/props.json \
             --codec=h264 \
-            --crf=22 \
+            --crf=20 \
             --concurrency=4 \
             --log=info
 

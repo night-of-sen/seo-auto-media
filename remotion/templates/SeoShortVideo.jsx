@@ -15,413 +15,674 @@ import { KineticCaptions } from '../components/KineticCaptions.jsx';
 
 const THEMES = {
   'saas-dense': {
-    bg: '#060a14',
-    gradA: '#0f172a',
-    gradB: '#1e1b4b',
+    bg: '#070b14',
+    surface: 'rgba(13, 20, 36, 0.82)',
     accent: '#38bdf8',
-    accent2: '#818cf8',
-    badgeLabel: 'VERIFIED DATA · 2026',
-    ctaLabel: 'READ FULL REPORT',
+    accent2: '#6366f1',
+    accentText: '#040812',
+    badgeLabel: '2026 VERIFIED DATA',
+    ctaLabel: 'Read Full Guide',
+    gridColor: 'rgba(56, 189, 248, 0.06)',
   },
   'game-arcade': {
-    bg: '#09061a',
-    gradA: '#1e1038',
-    gradB: '#0d2238',
+    bg: '#080514',
+    surface: 'rgba(20, 13, 40, 0.82)',
     accent: '#22d3ee',
     accent2: '#c084fc',
-    badgeLabel: 'FREE · INSTANT BROWSER PLAY',
-    ctaLabel: 'PLAY FREE NOW',
+    accentText: '#060412',
+    badgeLabel: 'FREE BROWSER PLAY',
+    ctaLabel: 'Play Free Now',
+    gridColor: 'rgba(192, 132, 252, 0.07)',
   },
   'b2b-industrial': {
-    bg: '#0a0f1c',
-    gradA: '#172033',
-    gradB: '#1e293b',
+    bg: '#0a0d12',
+    surface: 'rgba(17, 21, 29, 0.86)',
     accent: '#f59e0b',
     accent2: '#38bdf8',
-    badgeLabel: 'DIRECT FACTORY · VERIFIED SPECS',
-    ctaLabel: 'REQUEST TURNKEY QUOTE',
+    accentText: '#0b0f14',
+    badgeLabel: 'DIRECT FACTORY SPECS',
+    ctaLabel: 'Request a Quote',
+    gridColor: 'rgba(245, 158, 11, 0.055)',
   },
 };
 
-const Act1Hook = ({ title, hookHeadline, domain, siteName, heroShot, theme, isLandscape }) => {
+const SceneFade = ({ durationInFrames, children }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const pop = spring({ frame, fps, config: { damping: 14, stiffness: 140 } });
-  const bgScale = interpolate(frame, [0, 120], [1.05, 1.15], { extrapolateRight: 'clamp' });
+  const fadeIn = interpolate(frame, [0, 8], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = interpolate(
+    frame,
+    [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames)],
+    [1, 0],
+    { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+  );
+  return <AbsoluteFill style={{ opacity: Math.min(fadeIn, fadeOut) }}>{children}</AbsoluteFill>;
+};
+
+const FullBleedBackdrop = ({ imageFile, durationInFrames, motion = 'slow_push_in', opacity = 0.72, blurPx = 0 }) => {
+  const frame = useCurrentFrame();
+  const t = Math.max(1, durationInFrames);
+  let transform = '';
+  if (motion === 'zoom_out') {
+    const sc = interpolate(frame, [0, t], [1.14, 1.03], { extrapolateRight: 'clamp' });
+    transform = `scale(${sc})`;
+  } else if (motion === 'pan_right' || motion === 'gentle_pan') {
+    const tx = interpolate(frame, [0, t], [-2.5, 2.5], { extrapolateRight: 'clamp' });
+    transform = `scale(1.12) translateX(${tx}%)`;
+  } else if (motion === 'pan_left') {
+    const tx = interpolate(frame, [0, t], [2.5, -2.5], { extrapolateRight: 'clamp' });
+    transform = `scale(1.12) translateX(${tx}%)`;
+  } else {
+    const sc = interpolate(frame, [0, t], [1.03, 1.13], { extrapolateRight: 'clamp' });
+    transform = `scale(${sc})`;
+  }
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', padding: isLandscape ? '60px 120px' : '120px 64px' }}>
-      {/* Subtle real site hero blurred backdrop */}
-      {heroShot ? (
-        <AbsoluteFill style={{ opacity: 0.24, overflow: 'hidden' }}>
-          <Img
-            src={staticFile(heroShot)}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              transform: `scale(${bgScale})`,
-              filter: 'blur(6px) brightness(0.7)',
-            }}
-          />
-        </AbsoluteFill>
+    <AbsoluteFill style={{ overflow: 'hidden' }}>
+      {imageFile ? (
+        <Img
+          src={staticFile(imageFile)}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            objectPosition: 'center',
+            opacity,
+            transform,
+            filter: blurPx > 0 ? `blur(${blurPx}px) saturate(1.1) brightness(0.75)` : 'contrast(1.06) saturate(1.08)',
+          }}
+        />
       ) : null}
+    </AbsoluteFill>
+  );
+};
 
-      <div
+/* Scene 0: High-Impact Full-Bleed Editorial Hook */
+const HookScene = ({ hookHeadline, hookKicker, siteName, domain, bgImage, theme, isLandscape, durationInFrames }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 150, mass: 0.8 } });
+  const barW = interpolate(frame, [6, 26], [0, 140], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+
+  const displayHeadline = hookHeadline.length > 68 ? `${hookHeadline.slice(0, 68).replace(/\s+\S*$/, '')}…` : hookHeadline;
+
+  return (
+    <SceneFade durationInFrames={durationInFrames}>
+      <FullBleedBackdrop imageFile={bgImage} durationInFrames={durationInFrames} motion="slow_push_in" opacity={0.62} />
+      {/* Editorial Dark Vignette Scrim — keeps photo rich while guaranteeing crisp headline readability */}
+      <AbsoluteFill
         style={{
-          position: 'relative',
-          zIndex: 10,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          textAlign: 'center',
+          background:
+            'linear-gradient(180deg, rgba(7,10,16,0.72) 0%, rgba(7,10,16,0.48) 38%, rgba(7,10,16,0.88) 76%, rgba(7,10,16,0.96) 100%)',
+        }}
+      />
+
+      <AbsoluteFill
+        style={{
+          justifyContent: 'center',
+          alignItems: isLandscape ? 'flex-start' : 'center',
+          textAlign: isLandscape ? 'left' : 'center',
+          padding: isLandscape ? '90px 110px 170px' : '180px 68px 340px',
           gap: 28,
-          transform: `translateY(${interpolate(pop, [0, 1], [60, 0])}px) scale(${interpolate(pop, [0, 1], [0.92, 1])})`,
-          opacity: pop,
         }}
       >
         <div
           style={{
-            background: `${theme.accent}22`,
-            border: `2px solid ${theme.accent}99`,
-            color: theme.accent,
+            opacity: enter,
+            transform: `translateY(${interpolate(enter, [0, 1], [32, 0])}px)`,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 12,
+            background: 'rgba(10, 14, 22, 0.72)',
+            backdropFilter: 'blur(12px)',
+            border: `1.5px solid ${theme.accent}aa`,
             borderRadius: 999,
-            padding: '12px 28px',
-            fontSize: isLandscape ? 24 : 26,
-            fontWeight: 800,
-            letterSpacing: '0.08em',
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
+            padding: '10px 24px',
+            fontFamily: '"Inter", system-ui, sans-serif',
+            fontSize: isLandscape ? 20 : 23,
+            fontWeight: 700,
+            letterSpacing: '0.1em',
+            color: theme.accent,
           }}
         >
-          {theme.badgeLabel}
+          <span style={{ width: 9, height: 9, borderRadius: '50%', background: theme.accent }} />
+          {hookKicker}
         </div>
+
+        <h1
+          style={{
+            margin: 0,
+            opacity: enter,
+            transform: `translateY(${interpolate(enter, [0, 1], [44, 0])}px)`,
+            fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+            fontSize: isLandscape ? 72 : displayHeadline.length > 44 ? 68 : 78,
+            fontWeight: 800,
+            lineHeight: 1.08,
+            letterSpacing: '-0.03em',
+            color: '#ffffff',
+            textShadow: '0 14px 48px rgba(0,0,0,0.75)',
+            maxWidth: isLandscape ? 1280 : 940,
+          }}
+        >
+          {displayHeadline}
+        </h1>
 
         <div
           style={{
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-            fontSize: isLandscape ? 72 : 76,
-            fontWeight: 900,
-            lineHeight: 1.12,
-            color: '#ffffff',
-            textShadow: `0 12px 38px rgba(0,0,0,0.7), 0 0 40px ${theme.accent}33`,
-            maxWidth: isLandscape ? 1400 : 940,
+            width: barW,
+            height: 6,
+            borderRadius: 99,
+            background: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2})`,
+          }}
+        />
+
+        <div
+          style={{
+            opacity: enter,
+            fontFamily: '"Inter", system-ui, sans-serif',
+            fontSize: isLandscape ? 24 : 26,
+            fontWeight: 600,
+            color: '#cbd5e1',
+            letterSpacing: '0.01em',
           }}
         >
-          {hookHeadline.length > 56 ? `${hookHeadline.slice(0, 56)}…` : hookHeadline}
+          {siteName} <span style={{ color: theme.accent, margin: '0 8px' }}>·</span> {domain}
+        </div>
+      </AbsoluteFill>
+    </SceneFade>
+  );
+};
+
+/* Scene 1: Real Uncropped Website Showcase (BrowserMockup + Live Metric Pill) */
+const SiteProofScene = ({
+  browserImage,
+  isScrollStrip,
+  bgImage,
+  domain,
+  scene,
+  sceneNumber,
+  totalScenes,
+  theme,
+  isLandscape,
+  durationInFrames,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const badgePop = spring({ frame: Math.max(0, frame - 8), fps, config: { damping: 14, stiffness: 160 } });
+
+  return (
+    <SceneFade durationInFrames={durationInFrames}>
+      <FullBleedBackdrop imageFile={bgImage} durationInFrames={durationInFrames} motion="zoom_out" opacity={0.22} blurPx={18} />
+      <AbsoluteFill
+        style={{
+          background: 'linear-gradient(180deg, rgba(7,10,16,0.88) 0%, rgba(7,10,16,0.58) 50%, rgba(7,10,16,0.92) 100%)',
+        }}
+      />
+
+      <AbsoluteFill
+        style={{
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: isLandscape ? '76px 70px 150px' : '148px 54px 310px',
+          gap: 30,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 14,
+            background: theme.surface,
+            border: `1px solid ${theme.accent}66`,
+            borderRadius: 999,
+            padding: '10px 24px',
+            fontFamily: '"Inter", system-ui, sans-serif',
+            fontSize: 21,
+            fontWeight: 700,
+            letterSpacing: '0.07em',
+            color: '#f8fafc',
+          }}
+        >
+          <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 12px #22c55e' }} />
+          LIVE ON {domain.toUpperCase()}
+          <span style={{ color: '#64748b', fontWeight: 600 }}>|</span>
+          <span style={{ color: theme.accent }}>
+            0{sceneNumber} / 0{totalScenes}
+          </span>
         </div>
 
-        {title && title.toLowerCase() !== hookHeadline.toLowerCase() ? (
+        <BrowserMockup
+          imageFile={browserImage}
+          isScrollStrip={isScrollStrip}
+          domain={domain}
+          accentColor={theme.accent}
+          isLandscape={isLandscape}
+          durationInFrames={durationInFrames}
+        />
+
+        {/* Crisp Focal Takeaway Card Under Browser */}
+        {(scene.statBadge || scene.caption) && (
           <div
             style={{
-              fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-              fontSize: isLandscape ? 32 : 34,
-              fontWeight: 600,
-              color: '#cbd5e1',
-              lineHeight: 1.35,
-              maxWidth: isLandscape ? 1200 : 880,
+              width: isLandscape ? 1160 : 964,
+              opacity: badgePop,
+              transform: `translateY(${interpolate(badgePop, [0, 1], [32, 0])}px)`,
+              background: theme.surface,
+              backdropFilter: 'blur(14px)',
+              border: `1.5px solid rgba(255,255,255,0.14)`,
+              borderLeft: `8px solid ${theme.accent}`,
+              borderRadius: 22,
+              padding: '26px 32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 24,
+              boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
             }}
           >
-            {title.slice(0, 95)}
-          </div>
-        ) : null}
-
-        <div
-          style={{
-            marginTop: 8,
-            fontSize: 26,
-            fontWeight: 700,
-            color: theme.accent2,
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-          }}
-        >
-          {siteName} · {domain}
-        </div>
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const Act2SiteProof = ({ screenshots, domain, theme, isLandscape, durationInFrames }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const half = Math.max(1, Math.floor(durationInFrames / 2));
-  const activeShot = screenshots.length > 1 && frame >= half ? screenshots[1] : screenshots[0];
-  const labelPop = spring({ frame, fps, config: { damping: 16, stiffness: 160 } });
-
-  return (
-    <AbsoluteFill
-      style={{
-        justifyContent: 'flex-start',
-        alignItems: 'center',
-        paddingTop: isLandscape ? 105 : 175,
-        gap: 26,
-      }}
-    >
-      <div
-        style={{
-          opacity: labelPop,
-          transform: `translateY(${interpolate(labelPop, [0, 1], [-24, 0])}px)`,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 14,
-          background: 'rgba(15, 23, 42, 0.85)',
-          border: `1.5px solid ${theme.accent}77`,
-          borderRadius: 999,
-          padding: '10px 26px',
-          fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-          fontSize: 24,
-          fontWeight: 800,
-          color: '#f8fafc',
-        }}
-      >
-        <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#22c55e' }} />
-        LIVE ON {domain.toUpperCase()}
-      </div>
-
-      <BrowserMockup
-        imageFile={activeShot}
-        domain={domain}
-        accentColor={theme.accent}
-        isLandscape={isLandscape}
-        durationInFrames={durationInFrames}
-      />
-    </AbsoluteFill>
-  );
-};
-
-const Act3GalleryAndFacts = ({ extractedImages, screenshots, factCards, theme, isLandscape, durationInFrames }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const mediaPool = extractedImages.length > 0 ? extractedImages : screenshots;
-  const imgIdx = mediaPool.length > 1
-    ? Math.min(mediaPool.length - 1, Math.floor((frame / Math.max(1, durationInFrames)) * mediaPool.length))
-    : 0;
-  const currentImg = mediaPool[imgIdx] || null;
-  const imgScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [1.0, 1.12], { extrapolateRight: 'clamp' });
-
-  return (
-    <AbsoluteFill
-      style={{
-        padding: isLandscape ? '100px 90px 180px' : '165px 56px 360px',
-        display: 'flex',
-        flexDirection: isLandscape ? 'row' : 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 32,
-      }}
-    >
-      {/* Real First-Party Image Showcase (Game artwork / Product / Factory photo) */}
-      {currentImg ? (
-        <div
-          style={{
-            width: isLandscape ? '48%' : '100%',
-            height: isLandscape ? 540 : 540,
-            borderRadius: 28,
-            overflow: 'hidden',
-            border: `2px solid ${theme.accent}66`,
-            boxShadow: `0 28px 70px rgba(0,0,0,0.65), 0 0 36px ${theme.accent}22`,
-            position: 'relative',
-            flexShrink: 0,
-          }}
-        >
-          <Img
-            src={staticFile(currentImg)}
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              transform: `scale(${imgScale})`,
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: 'linear-gradient(to top, rgba(6,10,20,0.55) 0%, transparent 45%)',
-            }}
-          />
-        </div>
-      ) : null}
-
-      {/* Verified First-Party Fact Cards */}
-      <div
-        style={{
-          width: isLandscape && currentImg ? '48%' : '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 20,
-        }}
-      >
-        {(factCards.length > 0 ? factCards : [{ headline: 'VERIFIED 2026', detail: 'First-party insights directly from the official site.' }]).map((card, i) => {
-          const delay = i * 14;
-          const enter = spring({
-            frame: Math.max(0, frame - delay),
-            fps,
-            config: { damping: 15, stiffness: 150 },
-          });
-          return (
-            <div
-              key={i}
-              style={{
-                opacity: enter,
-                transform: `translateX(${interpolate(enter, [0, 1], [50, 0])}px)`,
-                background: 'rgba(15, 23, 42, 0.86)',
-                border: `1.5px solid ${i === 0 ? theme.accent : theme.accent2}66`,
-                borderLeft: `8px solid ${i % 2 === 0 ? theme.accent : theme.accent2}`,
-                borderRadius: 20,
-                padding: '22px 26px',
-                boxShadow: '0 16px 36px rgba(0,0,0,0.45)',
-              }}
-            >
+            <div style={{ flex: 1 }}>
+              {scene.statBadge ? (
+                <div
+                  style={{
+                    fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+                    fontSize: 42,
+                    fontWeight: 800,
+                    letterSpacing: '-0.03em',
+                    color: theme.accent,
+                    marginBottom: 6,
+                  }}
+                >
+                  {scene.statBadge}
+                </div>
+              ) : null}
               <div
                 style={{
-                  fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-                  fontSize: 26,
-                  fontWeight: 900,
-                  color: i % 2 === 0 ? theme.accent : theme.accent2,
-                  marginBottom: 8,
-                  letterSpacing: '0.02em',
-                }}
-              >
-                {card.headline}
-              </div>
-              <div
-                style={{
-                  fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-                  fontSize: 27,
+                  fontFamily: '"Inter", system-ui, sans-serif',
+                  fontSize: 28,
                   fontWeight: 600,
                   color: '#f1f5f9',
                   lineHeight: 1.32,
                 }}
               >
-                {card.detail}
+                {scene.caption || scene.narration.slice(0, 74)}
               </div>
             </div>
-          );
-        })}
-      </div>
-    </AbsoluteFill>
+          </div>
+        )}
+      </AbsoluteFill>
+    </SceneFade>
   );
 };
 
-const Act4Outro = ({ siteName, domain, ctaText, theme, isLandscape }) => {
+/* Middle Scenes: Full-Bleed Editorial Photo + Single Focused Metric Card (never 3 walls of text!) */
+const SpotlightScene = ({ scene, sceneNumber, totalScenes, theme, isLandscape, durationInFrames }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const pop = spring({ frame, fps, config: { damping: 13, stiffness: 150 } });
-  const pulse = 1 + Math.sin(frame / 5) * 0.03;
+  const cardEnter = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 150 } });
+  const barPct = interpolate(frame, [6, Math.max(24, durationInFrames - 16)], [12, 100], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+  const headline = scene.caption || scene.narration.split(/[.?!]/)[0] || 'Verified Data';
+  const showDetail = scene.narration && scene.narration.toLowerCase() !== headline.toLowerCase();
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', padding: 64 }}>
-      <div
+    <SceneFade durationInFrames={durationInFrames}>
+      {/* Full-Bleed Cinematic Photography Filling 100% of the Frame */}
+      <FullBleedBackdrop
+        imageFile={scene.imageFile}
+        durationInFrames={durationInFrames}
+        motion={scene.cameraMotion || (sceneNumber % 2 === 0 ? 'pan_right' : 'slow_push_in')}
+        opacity={0.92}
+      />
+
+      {/* Top Subtle Readability Gradient + Strong Bottom Editorial Scrim */}
+      <AbsoluteFill
         style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          textAlign: 'center',
-          gap: 32,
-          opacity: pop,
-          transform: `scale(${interpolate(pop, [0, 1], [0.88, 1])})`,
+          background:
+            'linear-gradient(180deg, rgba(7,10,16,0.68) 0%, rgba(7,10,16,0.10) 24%, rgba(7,10,16,0.18) 44%, rgba(7,10,16,0.86) 66%, rgba(7,10,16,0.97) 100%)',
+        }}
+      />
+
+      {/* Single Focused Frosted Glass Spotlight Card */}
+      <AbsoluteFill
+        style={{
+          justifyContent: 'flex-end',
+          alignItems: isLandscape ? 'flex-start' : 'stretch',
+          padding: isLandscape ? '0 90px 180px' : '0 56px 320px',
         }}
       >
         <div
           style={{
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-            fontSize: isLandscape ? 64 : 68,
-            fontWeight: 900,
-            color: '#ffffff',
-            textShadow: `0 0 40px ${theme.accent}55`,
+            width: isLandscape ? 920 : '100%',
+            opacity: cardEnter,
+            transform: `translateY(${interpolate(cardEnter, [0, 1], [48, 0])}px)`,
+            background: theme.surface,
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            border: '1.5px solid rgba(255, 255, 255, 0.14)',
+            borderRadius: 28,
+            padding: isLandscape ? '34px 40px' : '38px 38px',
+            boxShadow: '0 32px 80px rgba(0, 0, 0, 0.65)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 18,
           }}
         >
-          {siteName}
-        </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+            <span
+              style={{
+                fontFamily: '"Inter", system-ui, sans-serif',
+                fontSize: 20,
+                fontWeight: 700,
+                letterSpacing: '0.1em',
+                color: theme.accent,
+                textTransform: 'uppercase',
+              }}
+            >
+              KEY FACT · 0{sceneNumber} / 0{totalScenes}
+            </span>
+            <div style={{ display: 'flex', gap: 7 }}>
+              {Array.from({ length: totalScenes }).map((_, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    width: idx === sceneNumber - 1 ? 28 : 9,
+                    height: 9,
+                    borderRadius: 99,
+                    background: idx === sceneNumber - 1 ? theme.accent : 'rgba(255,255,255,0.22)',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
 
+          {scene.statBadge ? (
+            <div
+              style={{
+                fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+                fontSize: isLandscape ? 64 : 74,
+                fontWeight: 800,
+                lineHeight: 1.02,
+                letterSpacing: '-0.035em',
+                color: '#ffffff',
+                textShadow: `0 0 36px ${theme.accent}44`,
+              }}
+            >
+              {scene.statBadge}
+            </div>
+          ) : null}
+
+          <div
+            style={{
+              fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+              fontSize: scene.statBadge ? 34 : 44,
+              fontWeight: 700,
+              lineHeight: 1.2,
+              letterSpacing: '-0.02em',
+              color: scene.statBadge ? theme.accent : '#ffffff',
+            }}
+          >
+            {headline}
+          </div>
+
+          {showDetail ? (
+            <div
+              style={{
+                fontFamily: '"Inter", system-ui, sans-serif',
+                fontSize: 26,
+                fontWeight: 500,
+                lineHeight: 1.38,
+                color: '#cbd5e1',
+              }}
+            >
+              {scene.narration.length > 125 ? `${scene.narration.slice(0, 125).replace(/\s+\S*$/, '')}…` : scene.narration}
+            </div>
+          ) : null}
+
+          <div style={{ marginTop: 4, height: 6, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${barPct}%`,
+                height: '100%',
+                borderRadius: 99,
+                background: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2})`,
+              }}
+            />
+          </div>
+        </div>
+      </AbsoluteFill>
+    </SceneFade>
+  );
+};
+
+/* Final Scene: Brand Authority Outro with Clean 2-4 Word CTA & Verified Trust Chips */
+const OutroScene = ({ siteName, domain, ctaLabel, trustChips, bgImage, theme, isLandscape, durationInFrames }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const pop = spring({ frame, fps, config: { damping: 14, stiffness: 145 } });
+  const pulse = 1 + Math.sin(frame / 6) * 0.025;
+  const monogram = String(siteName || domain || 'G').trim().slice(0, 1).toUpperCase();
+
+  return (
+    <SceneFade durationInFrames={durationInFrames}>
+      <FullBleedBackdrop imageFile={bgImage} durationInFrames={durationInFrames} motion="zoom_out" opacity={0.34} blurPx={14} />
+      <AbsoluteFill
+        style={{
+          background:
+            'radial-gradient(circle at 50% 42%, rgba(15,23,42,0.55) 0%, rgba(7,10,16,0.92) 72%, rgba(7,10,16,0.98) 100%)',
+        }}
+      />
+
+      <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', padding: isLandscape ? '60px 100px 140px' : '120px 60px 300px' }}>
         <div
           style={{
-            background: `linear-gradient(135deg, ${theme.accent}, ${theme.accent2})`,
-            color: '#030712',
-            borderRadius: 999,
-            padding: '22px 54px',
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-            fontSize: isLandscape ? 36 : 38,
-            fontWeight: 900,
-            letterSpacing: '0.04em',
-            transform: `scale(${pulse})`,
-            boxShadow: `0 18px 50px ${theme.accent}66`,
+            opacity: pop,
+            transform: `scale(${interpolate(pop, [0, 1], [0.92, 1])})`,
+            width: isLandscape ? 820 : '100%',
+            background: theme.surface,
+            backdropFilter: 'blur(24px)',
+            WebkitBackdropFilter: 'blur(24px)',
+            border: '1.5px solid rgba(255,255,255,0.14)',
+            borderRadius: 34,
+            padding: isLandscape ? '48px 56px' : '58px 46px',
+            boxShadow: `0 40px 100px rgba(0,0,0,0.7), 0 0 60px ${theme.accent}1f`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            gap: 28,
           }}
         >
-          {ctaText || theme.ctaLabel}
-        </div>
+          <div
+            style={{
+              width: 96,
+              height: 96,
+              borderRadius: 28,
+              background: `linear-gradient(135deg, ${theme.accent}, ${theme.accent2})`,
+              color: theme.accentText,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+              fontSize: 48,
+              fontWeight: 800,
+              boxShadow: `0 18px 44px ${theme.accent}55`,
+            }}
+          >
+            {monogram}
+          </div>
 
-        <div
-          style={{
-            background: 'rgba(15, 23, 42, 0.9)',
-            border: `2px solid ${theme.accent}66`,
-            borderRadius: 18,
-            padding: '16px 36px',
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-            fontSize: isLandscape ? 34 : 36,
-            fontWeight: 800,
-            color: theme.accent,
-          }}
-        >
-          https://{domain}
+          <div
+            style={{
+              fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+              fontSize: isLandscape ? 52 : 56,
+              fontWeight: 800,
+              letterSpacing: '-0.03em',
+              color: '#ffffff',
+              lineHeight: 1.1,
+            }}
+          >
+            {siteName}
+          </div>
+
+          {trustChips.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12 }}>
+              {trustChips.map((chip) => (
+                <div
+                  key={chip}
+                  style={{
+                    background: 'rgba(255,255,255,0.08)',
+                    border: '1px solid rgba(255,255,255,0.16)',
+                    color: '#e2e8f0',
+                    borderRadius: 999,
+                    padding: '9px 20px',
+                    fontFamily: '"Inter", system-ui, sans-serif',
+                    fontSize: 21,
+                    fontWeight: 600,
+                  }}
+                >
+                  ✓ {chip}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div
+            style={{
+              marginTop: 6,
+              background: `linear-gradient(135deg, ${theme.accent}, ${theme.accent2})`,
+              color: theme.accentText,
+              borderRadius: 999,
+              padding: '22px 52px',
+              fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+              fontSize: 34,
+              fontWeight: 800,
+              letterSpacing: '-0.01em',
+              transform: `scale(${pulse})`,
+              boxShadow: `0 20px 54px ${theme.accent}55`,
+            }}
+          >
+            {ctaLabel} →
+          </div>
+
+          <div
+            style={{
+              fontFamily: '"Inter", system-ui, sans-serif',
+              fontSize: 26,
+              fontWeight: 600,
+              color: theme.accent,
+              letterSpacing: '0.01em',
+            }}
+          >
+            https://{domain}
+          </div>
         </div>
-      </div>
-    </AbsoluteFill>
+      </AbsoluteFill>
+    </SceneFade>
   );
 };
 
 export const SeoShortVideo = (props) => {
   const frame = useCurrentFrame();
-  const { durationInFrames, width, height } = useVideoConfig();
+  const { durationInFrames, fps, width, height } = useVideoConfig();
   const isLandscape = width > height;
   const theme = THEMES[props.templateType] || THEMES['saas-dense'];
 
-  // 4-Act proportional timeline synced to exact voiceover duration
-  const act1End = Math.max(45, Math.round(durationInFrames * 0.2));
-  const act2End = Math.max(act1End + 60, Math.round(durationInFrames * 0.54));
-  const act3End = Math.max(act2End + 60, Math.round(durationInFrames * 0.85));
-  const act4Dur = Math.max(30, durationInFrames - act3End);
+  const scenes = Array.isArray(props.scenes) && props.scenes.length > 0
+    ? props.scenes
+    : [
+        {
+          index: 0,
+          startSec: 0,
+          endSec: props.durationSec || 15,
+          narration: props.title || props.siteName,
+          caption: props.hookHeadline || props.title,
+          statBadge: '',
+          imageFile: (props.extractedImages || props.screenshots || [])[0] || null,
+        },
+      ];
 
+  const totalScenes = scenes.length;
+  const imgPool = props.extractedImages || [];
+  const shotPool = props.screenshots || [];
+  const stripPool = props.scrollStrips || [];
+  const heroBg = imgPool[0] || shotPool[0] || null;
+  const browserImage = stripPool[0] || shotPool[0] || heroBg;
+  const isScrollStrip = stripPool.length > 0;
   const progressPct = Math.min(100, (frame / Math.max(1, durationInFrames - 1)) * 100);
-  const orbShift = Math.sin(frame / 35) * 40;
 
   return (
     <AbsoluteFill
       style={{
-        background: `radial-gradient(circle at 20% 20%, ${theme.gradA}, ${theme.bg} 65%)`,
+        background: theme.bg,
+        backgroundImage: `linear-gradient(${theme.gridColor} 1px, transparent 1px), linear-gradient(90deg, ${theme.gridColor} 1px, transparent 1px)`,
+        backgroundSize: '72px 72px',
         overflow: 'hidden',
       }}
     >
-      {/* Ambient Moving Brand Glow Orbs */}
-      <div
-        style={{
-          position: 'absolute',
-          width: 720,
-          height: 720,
-          borderRadius: '50%',
-          background: `${theme.accent}22`,
-          filter: 'blur(120px)',
-          top: -180 + orbShift,
-          left: -140,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          width: 680,
-          height: 680,
-          borderRadius: '50%',
-          background: `${theme.accent2}20`,
-          filter: 'blur(120px)',
-          bottom: -140 - orbShift,
-          right: -120,
-        }}
-      />
+      {/* Frame-Accurate Scene Timeline Synced 1:1 to Real Edge-TTS Audio Slices */}
+      {scenes.map((sc, idx) => {
+        const fromFrame = Math.max(0, Math.round(Number(sc.startSec || 0) * fps));
+        const endFrame =
+          idx === totalScenes - 1
+            ? durationInFrames
+            : Math.min(durationInFrames, Math.max(fromFrame + 18, Math.round(Number(sc.endSec || 0) * fps)));
+        const durFrames = Math.max(18, endFrame - fromFrame);
 
-      {/* Persistent Top Progress Bar */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 10, background: 'rgba(255,255,255,0.12)', zIndex: 50 }}>
+        return (
+          <Sequence key={idx} from={fromFrame} durationInFrames={durFrames}>
+            {idx === 0 ? (
+              <HookScene
+                hookHeadline={props.hookHeadline || props.title}
+                hookKicker={props.hookKicker || theme.badgeLabel}
+                siteName={props.siteName}
+                domain={props.domain}
+                bgImage={sc.imageFile || heroBg}
+                theme={theme}
+                isLandscape={isLandscape}
+                durationInFrames={durFrames}
+              />
+            ) : idx === totalScenes - 1 && totalScenes >= 2 ? (
+              <OutroScene
+                siteName={props.siteName}
+                domain={props.domain}
+                ctaLabel={props.ctaLabel || theme.ctaLabel}
+                trustChips={props.trustChips || []}
+                bgImage={imgPool[imgPool.length - 1] || heroBg}
+                theme={theme}
+                isLandscape={isLandscape}
+                durationInFrames={durFrames}
+              />
+            ) : idx === 1 && browserImage ? (
+              <SiteProofScene
+                browserImage={browserImage}
+                isScrollStrip={isScrollStrip}
+                bgImage={heroBg}
+                domain={props.domain}
+                scene={sc}
+                sceneNumber={idx + 1}
+                totalScenes={totalScenes}
+                theme={theme}
+                isLandscape={isLandscape}
+                durationInFrames={durFrames}
+              />
+            ) : (
+              <SpotlightScene
+                scene={{ ...sc, imageFile: sc.imageFile || imgPool[idx % Math.max(1, imgPool.length)] || heroBg }}
+                sceneNumber={idx + 1}
+                totalScenes={totalScenes}
+                theme={theme}
+                isLandscape={isLandscape}
+                durationInFrames={durFrames}
+              />
+            )}
+          </Sequence>
+        );
+      })}
+
+      {/* Ultra-Thin Modern Top Progress Bar */}
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 6, background: 'rgba(255,255,255,0.14)', zIndex: 60 }}>
         <div
           style={{
             height: '100%',
@@ -431,93 +692,62 @@ export const SeoShortVideo = (props) => {
         />
       </div>
 
-      {/* Persistent Top Brand Header */}
+      {/* Minimalist Top Brand Corner Mark */}
       <div
         style={{
           position: 'absolute',
-          top: 34,
+          top: 32,
           left: 48,
           right: 48,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          zIndex: 45,
+          zIndex: 55,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div style={{ width: 10, height: 38, borderRadius: 6, background: theme.accent }} />
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            background: 'rgba(8, 12, 22, 0.56)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: 999,
+            padding: '8px 18px',
+          }}
+        >
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: theme.accent }} />
           <span
             style={{
-              fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-              fontSize: 28,
-              fontWeight: 900,
+              fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+              fontSize: 20,
+              fontWeight: 800,
               color: '#f8fafc',
-              letterSpacing: '0.04em',
+              letterSpacing: '0.03em',
             }}
           >
             {String(props.siteName || props.siteId || 'BRAND').toUpperCase()}
           </span>
         </div>
+
         <span
           style={{
-            fontFamily: '"DejaVu Sans", system-ui, sans-serif',
-            fontSize: 22,
-            fontWeight: 700,
-            color: '#94a3b8',
+            fontFamily: '"Inter", system-ui, sans-serif',
+            fontSize: 20,
+            fontWeight: 600,
+            color: 'rgba(241, 245, 249, 0.8)',
+            textShadow: '0 2px 10px rgba(0,0,0,0.7)',
           }}
         >
           {props.domain}
         </span>
       </div>
 
-      {/* 4-Act Visual Sequence */}
-      <Sequence from={0} durationInFrames={act1End}>
-        <Act1Hook
-          title={props.title}
-          hookHeadline={props.hookHeadline}
-          domain={props.domain}
-          siteName={props.siteName}
-          heroShot={(props.screenshots || [])[0]}
-          theme={theme}
-          isLandscape={isLandscape}
-        />
-      </Sequence>
-
-      <Sequence from={act1End} durationInFrames={act2End - act1End}>
-        <Act2SiteProof
-          screenshots={props.screenshots || []}
-          domain={props.domain}
-          theme={theme}
-          isLandscape={isLandscape}
-          durationInFrames={act2End - act1End}
-        />
-      </Sequence>
-
-      <Sequence from={act2End} durationInFrames={act3End - act2End}>
-        <Act3GalleryAndFacts
-          extractedImages={props.extractedImages || []}
-          screenshots={props.screenshots || []}
-          factCards={props.factCards || []}
-          theme={theme}
-          isLandscape={isLandscape}
-          durationInFrames={act3End - act2End}
-        />
-      </Sequence>
-
-      <Sequence from={act3End} durationInFrames={act4Dur}>
-        <Act4Outro
-          siteName={props.siteName}
-          domain={props.domain}
-          ctaText={props.ctaText}
-          theme={theme}
-          isLandscape={isLandscape}
-        />
-      </Sequence>
-
-      {/* Word-Level Highlighted Kinetic Captions */}
+      {/* Sentence-Aware High-Contrast Kinetic Captions */}
       <KineticCaptions words={props.words} accentColor={theme.accent} isLandscape={isLandscape} />
 
-      {/* Synced Edge-TTS Voiceover */}
+      {/* Mastered Voiceover + Ducked Studio Ambient Pad + Transition SFX */}
       <Audio src={staticFile('media/voiceover.mp3')} />
     </AbsoluteFill>
   );
