@@ -93,6 +93,106 @@ async function dismissPopups(page) {
   }
 }
 
+function normMediaUrl(raw = '') {
+  try {
+    const u = new URL(String(raw || '').trim());
+    u.hash = '';
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    return String(raw || '').trim().toLowerCase();
+  }
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'about', 'into',
+  'over', 'more', 'what', 'when', 'where', 'which', 'how', 'why', 'who', 'are',
+  'was', 'were', 'been', 'will', 'can', 'our', 'their', 'best', 'guide', 'full',
+  'free', '2025', '2026', '2027', 'verified', 'data', 'facts', 'real', 'modern',
+  'clean', 'short', 'video', 'page', 'site', 'home', 'here', 'read', 'today',
+]);
+
+function extractTopicKeywords(payload = {}) {
+  const scenes = Array.isArray(payload.storyboard?.scenes) ? payload.storyboard.scenes : [];
+  const rawList = [
+    ...(Array.isArray(payload.topic_keywords) ? payload.topic_keywords : []),
+    String(payload.title || ''),
+    ...(Array.isArray(payload.summary_bullets) ? payload.summary_bullets : []),
+    ...scenes.map((s) => `${s.visual_query || ''} ${s.caption || ''}`),
+  ];
+  const counts = new Map();
+  for (const text of rawList) {
+    const tokens = String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/[\s-]+/)
+      .filter((t) => t.length >= 3 && !STOP_WORDS.has(t) && !/^\d+$/.test(t));
+    for (const tok of tokens) {
+      counts.set(tok, (counts.get(tok) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 14)
+    .map(([tok]) => tok);
+}
+
+async function discoverRelatedSubpage(page, domainUrl, topicKeywords = [], excludeNormSet = new Set()) {
+  if (!domainUrl || topicKeywords.length === 0) return '';
+  let origin = '';
+  try {
+    origin = new URL(domainUrl).origin;
+  } catch {
+    return '';
+  }
+  return page
+    .evaluate(
+      ({ siteOrigin, keywords, excludes }) => {
+        const excludeSet = new Set(excludes);
+        const badPath = /\/(contact|about|privacy|terms|policy|cookie|login|signin|signup|register|cart|checkout|account|wp-admin|wp-content|tag|author|category\/uncategorized|search|feed|sitemap)/i;
+        const badExt = /\.(pdf|jpg|jpeg|png|webp|gif|svg|zip|mp4|xml|json)$/i;
+        const goodPathBonus = /\/(product|products|solution|solutions|service|services|project|projects|case|cases|portfolio|guide|guides|blog|news|game|games|warehouse|workshop|structure)/i;
+        const anchors = Array.from(document.querySelectorAll('nav a[href], header a[href], main a[href], footer a[href], a[href]'));
+        const seen = new Set();
+        let bestUrl = '';
+        let bestScore = 0;
+
+        for (const a of anchors) {
+          const href = a.getAttribute('href') || '';
+          if (!href || href.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(href)) continue;
+          let full;
+          try {
+            const u = new URL(href, siteOrigin);
+            if (u.origin !== siteOrigin) continue;
+            u.hash = '';
+            u.search = '';
+            full = u.toString().replace(/\/+$/, '');
+          } catch {
+            continue;
+          }
+          if (full === siteOrigin || seen.has(full) || excludeSet.has(full)) continue;
+          seen.add(full);
+          const p = full.slice(siteOrigin.length);
+          if (p.length < 3 || badPath.test(p) || badExt.test(p)) continue;
+
+          const hay = `${p} ${a.textContent || ''} ${a.getAttribute('title') || ''}`.toLowerCase();
+          let kwHits = 0;
+          for (const kw of keywords) {
+            if (hay.includes(kw)) kwHits += 1;
+          }
+          if (kwHits === 0) continue;
+          const score = kwHits * 20 + (goodPathBonus.test(p) ? 15 : 0);
+          if (score > bestScore) {
+            bestScore = score;
+            bestUrl = full;
+          }
+        }
+        return bestScore >= 20 ? bestUrl : '';
+      },
+      { siteOrigin: origin, keywords: topicKeywords, excludes: [...excludeNormSet] }
+    )
+    .catch(() => '');
+}
+
 async function main() {
   const payload = JSON.parse(Buffer.from(process.env.RENDER_PAYLOAD_B64, 'base64').toString('utf8'));
   const siteId = String(payload.site_id || process.env.RENDER_SITE_ID || 'brand').trim();
@@ -105,10 +205,19 @@ async function main() {
         : '');
   const articleUrl = safeUrl(payload.article_url);
   const templateType = inferTemplateType(payload);
+  const topicKeywords = extractTopicKeywords(payload);
+  const renderIndex = Math.max(0, Number(payload.render_index) || 0);
+  const recentUsedNorms = new Set(
+    (Array.isArray(payload.recent_used_media_urls) ? payload.recent_used_media_urls : [])
+      .map(normMediaUrl)
+      .filter(Boolean)
+  );
 
   const screenshots = [];
   const scrollStrips = [];
   const extractedImages = [];
+  const usedMediaUrls = [];
+  const sourcePages = [];
   const seenHashes = new Set();
 
   // 1. Download article featured image + user-provided reference/broll images first
@@ -132,16 +241,24 @@ async function main() {
       if (h && !seenHashes.has(h)) {
         seenHashes.add(h);
         extractedImages.push(`media/${fname}`);
+        usedMediaUrls.push(u);
       } else {
         fs.rmSync(dest, { force: true });
       }
     }
   }
 
-  // 2. Capture REAL pages via Playwright at crisp 1440x900 (16:10 desktop aspect — zero clipping!)
+  // 2. Capture REAL pages via Playwright at crisp 1440x900 (article -> matched subpage -> home)
   const urlsToVisit = [];
-  if (articleUrl) urlsToVisit.push({ url: articleUrl, tag: 'article' });
-  if (domainUrl && domainUrl !== articleUrl) urlsToVisit.push({ url: domainUrl, tag: 'home' });
+  const visitedNorms = new Set();
+  if (articleUrl) {
+    urlsToVisit.push({ url: articleUrl, tag: 'article' });
+    visitedNorms.add(normMediaUrl(articleUrl));
+  }
+  if (domainUrl && !visitedNorms.has(normMediaUrl(domainUrl))) {
+    urlsToVisit.push({ url: domainUrl, tag: 'home' });
+    visitedNorms.add(normMediaUrl(domainUrl));
+  }
 
   if (urlsToVisit.length > 0) {
     let browser;
@@ -154,9 +271,11 @@ async function main() {
       });
       const page = await context.newPage();
 
-      const candidateImgUrls = [];
+      const candidateImgItems = [];
+      let subpageAdded = false;
 
-      for (const target of urlsToVisit) {
+      for (let ti = 0; ti < urlsToVisit.length; ti++) {
+        const target = urlsToVisit[ti];
         for (let attempt = 1; attempt <= 2; attempt++) {
           try {
             console.log(`[capture] Visiting ${target.tag} (attempt ${attempt}): ${target.url}`);
@@ -189,7 +308,7 @@ async function main() {
             // Capture distinct mid-page view (well below the hero fold) at exact 1440x900, skipping bot-walled video iframes (YouTube/Vimeo/etc.)
             const docHeight = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)).catch(() => 900);
             if (docHeight >= 1500) {
-              const bestY = await page.evaluate((dh) => {
+              const bestY = await page.evaluate(({ dh, idxRotate }) => {
                 const maxSafeY = Math.max(850, dh - 1050);
                 const rawCandidates = [
                   Math.round(dh * 0.36),
@@ -220,8 +339,7 @@ async function main() {
                   };
                 });
 
-                let chosen = null;
-                let bestScore = -1;
+                const cleanBands = [];
                 for (const y of candidates) {
                   const viewTop = y;
                   const viewBottom = y + 900;
@@ -233,17 +351,17 @@ async function main() {
                   const visibleImgArea = imgs
                     .filter((im) => im.ok && im.bottom > viewTop + 60 && im.top < viewBottom - 60)
                     .reduce((acc, im) => acc + Math.min(im.area, 500000), 0);
-                  const score = visibleImgArea;
-                  if (score > bestScore) {
-                    bestScore = score;
-                    chosen = y;
-                  }
+                  cleanBands.push({ y, score: visibleImgArea });
                 }
-                return chosen;
-              }, docHeight).catch(() => null);
+                if (cleanBands.length === 0) return null;
+                cleanBands.sort((a, b) => b.score - a.score);
+                const topBands = cleanBands.filter((b) => b.score >= cleanBands[0].score * 0.45 || b.score >= 150000);
+                const pool = topBands.length > 0 ? topBands : cleanBands;
+                return pool[idxRotate % pool.length].y;
+              }, { dh: docHeight, idxRotate: target.tag === 'home' ? renderIndex : 0 }).catch(() => null);
 
               if (bestY !== null) {
-                console.log(`[capture] Mid-page clean scroll target: y=${bestY} (docHeight=${docHeight})`);
+                console.log(`[capture] Mid-page clean scroll target (${target.tag}): y=${bestY} (docHeight=${docHeight})`);
                 await page.evaluate((y) => window.scrollTo(0, y), bestY);
                 await page.waitForTimeout(1000);
                 const midFile = `site_${target.tag}_mid.jpg`;
@@ -257,12 +375,26 @@ async function main() {
                   fs.rmSync(midPath, { force: true });
                 }
               } else {
-                console.log(`[capture] Skipped mid-page capture: all candidate bands contained blocked/large iframes (docHeight=${docHeight})`);
+                console.log(`[capture] Skipped mid-page capture (${target.tag}): all candidate bands contained blocked/large iframes (docHeight=${docHeight})`);
               }
             }
 
-            // Extract genuine high-res images prioritizing article content area
-            const domImgs = await page.evaluate((isArticle) => {
+            if (!sourcePages.includes(target.url)) sourcePages.push(target.url);
+
+            // Discover 1 topic-matched internal subpage from home nav/content so different articles explore different site pages
+            if (target.tag === 'home' && !subpageAdded && urlsToVisit.length < 3) {
+              subpageAdded = true;
+              const matchedSub = await discoverRelatedSubpage(page, domainUrl, topicKeywords, visitedNorms);
+              if (matchedSub) {
+                visitedNorms.add(normMediaUrl(matchedSub));
+                urlsToVisit.push({ url: matchedSub, tag: 'subpage' });
+                console.log(`[capture] Queued topic-matched subpage: ${matchedSub}`);
+              }
+            }
+
+            // Extract genuine high-res images with semantic metadata (alt, title, caption/context)
+            const domImgs = await page.evaluate((tag) => {
+              const isArticle = tag === 'article';
               const scope = isArticle
                 ? (document.querySelector('article, main, .entry-content, .post-content') || document)
                 : document;
@@ -285,16 +417,40 @@ async function main() {
                 const h = img.naturalHeight || img.height || 0;
                 const ratio = h > 0 ? w / h : 0;
                 if (w >= 400 && h >= 240 && ratio >= 0.65 && ratio <= 2.4) {
-                  results.push({ src, area: w * h, isArticle });
+                  const fig = img.closest('figure, article, .card, li, section');
+                  const ctx = String(
+                    (fig?.querySelector('figcaption, h1, h2, h3, h4')?.textContent || '') +
+                      ' ' +
+                      (img.getAttribute('title') || '')
+                  )
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 140);
+                  results.push({ src, alt: String(img.alt || '').slice(0, 140), ctx, area: w * h, pageTag: tag });
                 }
               }
-              return results.sort((a, b) => b.area - a.area).slice(0, 10);
-            }, target.tag === 'article');
+              return results.slice(0, 24);
+            }, target.tag);
 
             for (const item of domImgs) {
-              if (!seenUrls.has(item.src)) {
-                seenUrls.add(item.src);
-                candidateImgUrls.push(item.src);
+              const norm = normMediaUrl(item.src);
+              if (!seenUrls.has(norm)) {
+                seenUrls.add(norm);
+                const hay = `${item.src} ${item.alt} ${item.ctx}`.toLowerCase();
+                let kwScore = 0;
+                for (const kw of topicKeywords) {
+                  if (hay.includes(kw)) kwScore += 18;
+                }
+                kwScore = Math.min(90, kwScore);
+                const pageBonus = item.pageTag === 'article' ? 50 : item.pageTag === 'subpage' ? 25 : 0;
+                const areaScore = Math.min(20, item.area / 60000);
+                const reusePenalty = recentUsedNorms.has(norm) ? -90 : 0;
+                candidateImgItems.push({
+                  ...item,
+                  norm,
+                  score: pageBonus + kwScore + areaScore + reusePenalty,
+                  reused: recentUsedNorms.has(norm),
+                });
               }
             }
             break; // succeeded
@@ -305,17 +461,24 @@ async function main() {
         }
       }
 
-      // Download top real site images locally (deduplicated)
+      // Rank semantically (fresh + topic-matched + article/subpage first; recently used images last)
+      candidateImgItems.sort((a, b) => b.score - a.score);
+      const freshCount = candidateImgItems.filter((x) => !x.reused).length;
+      console.log(
+        `[capture] Ranked ${candidateImgItems.length} DOM images (fresh=${freshCount}, keywords=${topicKeywords.slice(0, 6).join(',')})`
+      );
+
       let idx = 0;
-      for (const imgUrl of candidateImgUrls) {
+      for (const item of candidateImgItems) {
         if (extractedImages.length >= 6) break;
         const fname = `dom_${idx++}.jpg`;
         const dest = path.join(MEDIA_DIR, fname);
-        if (await downloadImage(imgUrl, dest)) {
+        if (await downloadImage(item.src, dest)) {
           const h = md5File(dest);
           if (h && !seenHashes.has(h)) {
             seenHashes.add(h);
             extractedImages.push(`media/${fname}`);
+            usedMediaUrls.push(item.src);
           } else {
             fs.rmSync(dest, { force: true });
           }
@@ -364,16 +527,17 @@ async function main() {
             const url = String(info.thumburl || info.url || '');
             const w = Number(info.width || 0);
             const h = Number(info.height || 0);
-            if (!url.startsWith('https://') || seenUrls.has(url)) continue;
+            if (!url.startsWith('https://') || seenUrls.has(normMediaUrl(url))) continue;
             if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
             if (w > 0 && h > 0 && (w < 800 || h < 500 || w / h < 0.75 || w / h > 2.0)) continue;
-            seenUrls.add(url);
+            seenUrls.add(normMediaUrl(url));
             const dest = path.join(MEDIA_DIR, `stock_${qi}_${extractedImages.length}.jpg`);
             if (await downloadImage(url, dest)) {
               const hash = md5File(dest);
               if (hash && !seenHashes.has(hash)) {
                 seenHashes.add(hash);
                 extractedImages.push(`media/${path.basename(dest)}`);
+                usedMediaUrls.push(url);
                 break;
               }
               fs.rmSync(dest, { force: true });
@@ -392,13 +556,16 @@ async function main() {
     siteName: String(payload.site_name || siteId).trim(),
     domain: domainUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '') || `${siteId}.com`,
     articleUrl,
+    sourcePages,
+    usedMediaUrls,
+    topicKeywords,
     screenshots,
     scrollStrips,
     extractedImages,
   };
   fs.writeFileSync(path.join(MEDIA_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
   console.log(
-    `[capture] Done: template=${templateType} screenshots=${screenshots.length} scrollStrips=${scrollStrips.length} siteImages=${extractedImages.length}`
+    `[capture] Done: template=${templateType} pages=${sourcePages.length} screenshots=${screenshots.length} siteImages=${extractedImages.length} usedMedia=${usedMediaUrls.length}`
   );
 }
 

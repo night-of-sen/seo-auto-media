@@ -324,16 +324,84 @@ async def main() -> None:
     if res.returncode != 0:
         raise RuntimeError(f"FFmpeg audio mix failed: {res.stderr.strip()[:500]}")
 
+    transcript_lines = [ensure_sentence_punct(sc.get("narration") or sc.get("caption") or "") for sc in raw_scenes]
+    transcript_lines = [t for t in transcript_lines if t]
+    full_transcript = " ".join(transcript_lines).strip()
+
+    def _fmt_ts(sec: float, sep: str) -> str:
+        ms = max(0, int(round(sec * 1000)))
+        h, rem = divmod(ms, 3_600_000)
+        m, rem = divmod(rem, 60_000)
+        s, milli = divmod(rem, 1000)
+        return f"{h:02d}:{m:02d}:{s:02d}{sep}{milli:03d}"
+
+    def _build_cues(words: list, max_words: int = 7, max_chars: int = 46) -> list:
+        cues = []
+        buf = []
+        for w in words:
+            tok = str(w.get("word") or "").strip()
+            if not tok:
+                continue
+            sc_idx = w.get("sceneIndex", 0)
+            if buf:
+                prev_sc = buf[-1].get("sceneIndex", 0)
+                prev_tok = buf[-1].get("word", "")
+                cand_len = len(" ".join([x["word"] for x in buf] + [tok]))
+                should_break = (
+                    sc_idx != prev_sc
+                    or len(buf) >= max_words
+                    or cand_len > max_chars
+                    or re.search(r"[.?!;:]$", prev_tok) is not None
+                )
+                if should_break:
+                    cues.append({
+                        "startSec": float(buf[0]["startSec"]),
+                        "endSec": max(float(buf[0]["startSec"]) + 0.3, float(buf[-1]["endSec"])),
+                        "text": " ".join(x["word"] for x in buf),
+                    })
+                    buf = []
+            buf.append(w)
+        if buf:
+            cues.append({
+                "startSec": float(buf[0]["startSec"]),
+                "endSec": max(float(buf[0]["startSec"]) + 0.3, float(buf[-1]["endSec"])),
+                "text": " ".join(x["word"] for x in buf),
+            })
+        return cues
+
+    cues = _build_cues(merged_words)
+    render_dir = pathlib.Path("/tmp/seo-render")
+    render_dir.mkdir(parents=True, exist_ok=True)
+
+    vtt_parts = ["WEBVTT", ""]
+    srt_parts = []
+    for idx_cue, cue in enumerate(cues, start=1):
+        vtt_parts.append(f"{idx_cue}")
+        vtt_parts.append(f"{_fmt_ts(cue['startSec'], '.')} --> {_fmt_ts(cue['endSec'], '.')}")
+        vtt_parts.append(cue["text"])
+        vtt_parts.append("")
+
+        srt_parts.append(f"{idx_cue}")
+        srt_parts.append(f"{_fmt_ts(cue['startSec'], ',')} --> {_fmt_ts(cue['endSec'], ',')}")
+        srt_parts.append(cue["text"])
+        srt_parts.append("")
+
+    (render_dir / "subtitles.vtt").write_text("\n".join(vtt_parts).strip() + "\n", encoding="utf-8")
+    (render_dir / "subtitles.srt").write_text("\n".join(srt_parts).strip() + "\n", encoding="utf-8")
+    (render_dir / "transcript.txt").write_text(full_transcript + "\n", encoding="utf-8")
+
     meta = {
         "durationSec": final_dur,
         "maxDurationSec": max_duration,
         "templateType": template,
         "wordCount": len(merged_words),
+        "cueCount": len(cues),
+        "transcript": full_transcript,
         "scenes": scene_timings,
         "words": merged_words,
     }
     (MEDIA_DIR / "audio_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[tts] v3 voice={voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} bgm=studio_pad")
+    print(f"[tts] v3 voice={voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} cues={len(cues)} bgm=studio_pad")
 
 
 if __name__ == "__main__":
