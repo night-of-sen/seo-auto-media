@@ -46,15 +46,19 @@ const THEMES = {
   },
 };
 
-const SceneFade = ({ durationInFrames, children }) => {
+const SceneFade = ({ durationInFrames, isFirst = false, isLast = false, children }) => {
   const frame = useCurrentFrame();
-  const fadeIn = interpolate(frame, [0, 8], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const fadeOut = interpolate(
-    frame,
-    [Math.max(8, durationInFrames - 8), Math.max(9, durationInFrames)],
-    [1, 0],
-    { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
-  );
+  const fadeIn = isFirst
+    ? 1
+    : interpolate(frame, [0, 10], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = isLast
+    ? interpolate(
+        frame,
+        [Math.max(10, durationInFrames - 10), Math.max(11, durationInFrames)],
+        [1, 0.92],
+        { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+      )
+    : 1;
   return <AbsoluteFill style={{ opacity: Math.min(fadeIn, fadeOut) }}>{children}</AbsoluteFill>;
 };
 
@@ -106,7 +110,7 @@ const HookScene = ({ hookHeadline, hookKicker, siteName, domain, bgImage, theme,
   const displayHeadline = hookHeadline.length > 68 ? `${hookHeadline.slice(0, 68).replace(/\s+\S*$/, '')}…` : hookHeadline;
 
   return (
-    <SceneFade durationInFrames={durationInFrames}>
+    <SceneFade durationInFrames={durationInFrames} isFirst>
       <FullBleedBackdrop imageFile={bgImage} durationInFrames={durationInFrames} motion="slow_push_in" opacity={0.62} />
       {/* Editorial Dark Vignette Scrim — keeps photo rich while guaranteeing crisp headline readability */}
       <AbsoluteFill
@@ -207,7 +211,7 @@ const SiteProofScene = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const badgePop = spring({ frame: Math.max(0, frame - 8), fps, config: { damping: 14, stiffness: 160 } });
+  const badgePop = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 14, stiffness: 170 } });
 
   return (
     <SceneFade durationInFrames={durationInFrames}>
@@ -482,7 +486,7 @@ const OutroScene = ({ siteName, domain, ctaLabel, trustChips, bgImage, theme, is
   const monogram = String(siteName || domain || 'G').trim().slice(0, 1).toUpperCase();
 
   return (
-    <SceneFade durationInFrames={durationInFrames}>
+    <SceneFade durationInFrames={durationInFrames} isLast>
       <FullBleedBackdrop imageFile={bgImage} durationInFrames={durationInFrames} motion="zoom_out" opacity={0.34} blurPx={14} />
       <AbsoluteFill
         style={{
@@ -637,14 +641,15 @@ export const SeoShortVideo = (props) => {
         overflow: 'hidden',
       }}
     >
-      {/* Frame-Accurate Scene Timeline Synced 1:1 to Real Edge-TTS Audio Slices */}
+      {/* Frame-Accurate Scene Timeline Synced 1:1 to Real Edge-TTS Audio Slices (with seamless 10-frame overlap) */}
       {scenes.map((sc, idx) => {
         const fromFrame = Math.max(0, Math.round(Number(sc.startSec || 0) * fps));
         const endFrame =
           idx === totalScenes - 1
             ? durationInFrames
             : Math.min(durationInFrames, Math.max(fromFrame + 18, Math.round(Number(sc.endSec || 0) * fps)));
-        const durFrames = Math.max(18, endFrame - fromFrame);
+        const overlap = idx === totalScenes - 1 ? 0 : Math.min(10, Math.max(0, durationInFrames - endFrame));
+        const durFrames = Math.max(18, endFrame + overlap - fromFrame);
         const spotlightImg =
           imgPool.length > 1
             ? imgPool[(idx - 1) % imgPool.length]

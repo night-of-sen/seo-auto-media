@@ -186,21 +186,78 @@ async function main() {
               fs.rmSync(heroPath, { force: true });
             }
 
-            // Capture distinct mid-page view (well below the hero fold) at exact 1440x900
+            // Capture distinct mid-page view (well below the hero fold) at exact 1440x900, skipping bot-walled video iframes (YouTube/Vimeo/etc.)
             const docHeight = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)).catch(() => 900);
             if (docHeight >= 1500) {
-              const scrollTarget = Math.min(1150, Math.max(850, Math.round(docHeight * 0.36)));
-              await page.evaluate((y) => window.scrollTo(0, y), scrollTarget);
-              await page.waitForTimeout(1000);
-              const midFile = `site_${target.tag}_mid.jpg`;
-              const midPath = path.join(MEDIA_DIR, midFile);
-              await page.screenshot({ path: midPath, type: 'jpeg', quality: 88, fullPage: false });
-              const midHash = md5File(midPath);
-              if (midHash && !seenHashes.has(midHash)) {
-                seenHashes.add(midHash);
-                screenshots.push(`media/${midFile}`);
+              const bestY = await page.evaluate((dh) => {
+                const maxSafeY = Math.max(850, dh - 1050);
+                const rawCandidates = [
+                  Math.round(dh * 0.36),
+                  Math.round(dh * 0.56),
+                  Math.round(dh * 0.72),
+                  1950,
+                  2500,
+                ];
+                const candidates = [...new Set(rawCandidates.map((y) => Math.max(850, Math.min(maxSafeY, y))))];
+                const blockedIframeRe = /(youtube|youtu\.be|youtube-nocookie|vimeo|tiktok|instagram|facebook|recaptcha|hcaptcha|turnstile|challenges\.cloudflare)/i;
+
+                const iframes = Array.from(document.querySelectorAll('iframe')).map((el) => {
+                  const r = el.getBoundingClientRect();
+                  return {
+                    src: String(el.getAttribute('src') || el.getAttribute('data-src') || ''),
+                    top: r.top + window.scrollY,
+                    bottom: r.bottom + window.scrollY,
+                    area: r.width * r.height,
+                  };
+                });
+                const imgs = Array.from(document.querySelectorAll('img')).map((el) => {
+                  const r = el.getBoundingClientRect();
+                  return {
+                    top: r.top + window.scrollY,
+                    bottom: r.bottom + window.scrollY,
+                    area: Math.max(0, r.width * r.height),
+                    ok: r.width >= 180 && r.height >= 120,
+                  };
+                });
+
+                let chosen = null;
+                let bestScore = -1;
+                for (const y of candidates) {
+                  const viewTop = y;
+                  const viewBottom = y + 900;
+                  const hasBadIframe = iframes.some(
+                    (f) => f.area > 12000 && f.bottom > viewTop + 40 && f.top < viewBottom - 40 && (blockedIframeRe.test(f.src) || f.area > 80000)
+                  );
+                  if (hasBadIframe) continue;
+
+                  const visibleImgArea = imgs
+                    .filter((im) => im.ok && im.bottom > viewTop + 60 && im.top < viewBottom - 60)
+                    .reduce((acc, im) => acc + Math.min(im.area, 500000), 0);
+                  const score = visibleImgArea;
+                  if (score > bestScore) {
+                    bestScore = score;
+                    chosen = y;
+                  }
+                }
+                return chosen;
+              }, docHeight).catch(() => null);
+
+              if (bestY !== null) {
+                console.log(`[capture] Mid-page clean scroll target: y=${bestY} (docHeight=${docHeight})`);
+                await page.evaluate((y) => window.scrollTo(0, y), bestY);
+                await page.waitForTimeout(1000);
+                const midFile = `site_${target.tag}_mid.jpg`;
+                const midPath = path.join(MEDIA_DIR, midFile);
+                await page.screenshot({ path: midPath, type: 'jpeg', quality: 88, fullPage: false });
+                const midHash = md5File(midPath);
+                if (midHash && !seenHashes.has(midHash)) {
+                  seenHashes.add(midHash);
+                  screenshots.push(`media/${midFile}`);
+                } else {
+                  fs.rmSync(midPath, { force: true });
+                }
               } else {
-                fs.rmSync(midPath, { force: true });
+                console.log(`[capture] Skipped mid-page capture: all candidate bands contained blocked/large iframes (docHeight=${docHeight})`);
               }
             }
 
