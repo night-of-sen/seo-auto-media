@@ -45,7 +45,7 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npx playwright install chromium --with-deps
-          pip install --quiet edge-tts boto3
+          pip install --quiet --upgrade edge-tts gTTS boto3
 
       - name: Capture 100% first-party site screenshots & images (Playwright)
         env:

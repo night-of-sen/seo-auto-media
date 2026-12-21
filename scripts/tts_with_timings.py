@@ -183,7 +183,36 @@ def generate_ambient_bed(dest_wav: pathlib.Path, duration_sec: float, scene_cuts
         wf.writeframes(frames)
 
 
-async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
+VOICE_FALLBACKS_EN = [
+    "en-US-AndrewNeural",
+    "en-US-ChristopherNeural",
+    "en-US-AriaNeural",
+    "en-US-GuyNeural",
+    "en-US-BrianNeural",
+    "en-GB-RyanNeural",
+    "en-US-JennyNeural",
+]
+
+VOICE_FALLBACKS_ZH = [
+    "zh-CN-YunxiNeural",
+    "zh-CN-XiaoxiaoNeural",
+    "zh-CN-YunjianNeural",
+]
+
+
+def build_voice_candidates(requested_voice: str) -> list:
+    req = str(requested_voice or "en-US-AndrewNeural").strip()
+    pool = VOICE_FALLBACKS_ZH if req.lower().startswith("zh-") else VOICE_FALLBACKS_EN
+    seen = set()
+    out = []
+    for v in [req, *pool]:
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+async def _synth_edge_once(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
     words = []
     comm = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
     with open(out_mp3, "wb") as fh:
@@ -201,8 +230,63 @@ async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -
                         "startSec": offset_sec,
                         "endSec": offset_sec + max(0.08, dur_sec),
                     })
+    if not out_mp3.exists() or out_mp3.stat().st_size < 800:
+        raise RuntimeError(f"Edge-TTS produced empty audio for voice={voice}")
     dur = probe_duration(out_mp3, fallback=3.5)
     return dur, words
+
+
+def _synth_gtts_fallback(text: str, lang_hint: str, out_mp3: pathlib.Path) -> tuple:
+    from gtts import gTTS
+
+    lang = "zh-CN" if str(lang_hint or "").lower().startswith("zh") else "en"
+    tts = gTTS(text=text, lang=lang, slow=False)
+    tts.save(str(out_mp3))
+    if not out_mp3.exists() or out_mp3.stat().st_size < 500:
+        raise RuntimeError("gTTS fallback produced empty audio")
+    dur = probe_duration(out_mp3, fallback=3.5)
+    return dur, []
+
+
+async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
+    """
+    Resilient synthesis:
+    1) Try requested voice + same-language Edge-TTS fallbacks (2 attempts each w/ backoff).
+    2) If Edge-TTS is temporarily blocked/rate-limited across all voices, fall back to gTTS.
+    Returns (duration_sec, words, used_voice).
+    """
+    candidates = build_voice_candidates(voice)
+    last_err = None
+
+    for v_idx, cand in enumerate(candidates):
+        max_attempts = 2 if v_idx < 2 else 1
+        for attempt in range(1, max_attempts + 1):
+            try:
+                dur, words = await asyncio.wait_for(
+                    _synth_edge_once(text, cand, rate, out_mp3),
+                    timeout=18.0,
+                )
+                if cand != voice:
+                    print(f"[tts] WARN: primary voice={voice} failed; succeeded with fallback={cand}")
+                return dur, words, cand
+            except Exception as exc:
+                last_err = exc
+                print(
+                    f"[tts] WARN: edge-tts voice={cand} attempt={attempt}/{max_attempts} failed: {exc}",
+                    file=sys.stderr,
+                )
+                if attempt < max_attempts:
+                    await asyncio.sleep(1.2 * attempt)
+        # Brief pause before switching voice to avoid hammering the websocket endpoint
+        await asyncio.sleep(0.4)
+
+    # Last-resort zero-cost fallback so a Microsoft Edge-TTS outage never blocks video rendering
+    try:
+        print(f"[tts] WARN: all Edge-TTS voices failed ({last_err}); falling back to gTTS", file=sys.stderr)
+        dur, words = _synth_gtts_fallback(text, voice, out_mp3)
+        return dur, words, "gtts-fallback"
+    except Exception as gtts_exc:
+        raise RuntimeError(f"All TTS engines failed. edge_tts={last_err}; gtts={gtts_exc}")
 
 
 async def main() -> None:
@@ -221,6 +305,7 @@ async def main() -> None:
     all_words = []
     scene_audio_files = []
     cursor = LEAD_IN_SEC
+    active_voice = voice
 
     # Slight crisp tempo lift for Shorts/Reels energy
     tts_rate = "+8%" if max_duration <= 20 else "+5%"
@@ -230,9 +315,11 @@ async def main() -> None:
         if not txt:
             continue
         seg_path = WORK_DIR / f"seg_{idx}.mp3"
-        seg_dur, seg_words = await synth_scene(txt, voice, tts_rate, seg_path)
+        seg_dur, seg_words, used_voice = await synth_scene(txt, active_voice, tts_rate, seg_path)
+        if used_voice and used_voice != "gtts-fallback":
+            active_voice = used_voice
 
-        # Fallback word timing if Edge-TTS omitted WordBoundary
+        # Fallback word timing if Edge-TTS omitted WordBoundary or gTTS was used
         if not seg_words:
             toks = txt.split()
             step = seg_dur / max(1, len(toks))
@@ -401,7 +488,7 @@ async def main() -> None:
         "words": merged_words,
     }
     (MEDIA_DIR / "audio_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[tts] v3 voice={voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} cues={len(cues)} bgm=studio_pad")
+    print(f"[tts] v3 requested_voice={voice} active_voice={active_voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} cues={len(cues)} bgm=studio_pad")
 
 
 if __name__ == "__main__":
