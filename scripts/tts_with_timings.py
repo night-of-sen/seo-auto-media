@@ -24,12 +24,10 @@ import subprocess
 import sys
 import wave
 
-import edge_tts
+from dataclasses import dataclass
 
 MEDIA_DIR = pathlib.Path("remotion/public/media")
 WORK_DIR = pathlib.Path("/tmp/seo-tts")
-MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-WORK_DIR.mkdir(parents=True, exist_ok=True)
 
 PAUSE_BETWEEN_SCENES_SEC = 0.22
 LEAD_IN_SEC = 0.14
@@ -214,6 +212,7 @@ def build_voice_candidates(requested_voice: str) -> list:
 
 async def _synth_edge_once(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
     words = []
+    import edge_tts
     comm = edge_tts.Communicate(text, voice=voice, rate=rate, boundary="WordBoundary")
     with open(out_mp3, "wb") as fh:
         async for chunk in comm.stream():
@@ -240,7 +239,7 @@ def _synth_gtts_fallback(text: str, lang_hint: str, out_mp3: pathlib.Path) -> tu
     from gtts import gTTS
 
     lang = "zh-CN" if str(lang_hint or "").lower().startswith("zh") else "en"
-    tts = gTTS(text=text, lang=lang, slow=False)
+    tts = gTTS(text=text, lang=lang, slow=False, timeout=(4, 12))
     tts.save(str(out_mp3))
     if not out_mp3.exists() or out_mp3.stat().st_size < 500:
         raise RuntimeError("gTTS fallback produced empty audio")
@@ -248,48 +247,48 @@ def _synth_gtts_fallback(text: str, lang_hint: str, out_mp3: pathlib.Path) -> tu
     return dur, []
 
 
-async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path) -> tuple:
-    """
-    Resilient synthesis:
-    1) Try requested voice + same-language Edge-TTS fallbacks (2 attempts each w/ backoff).
-    2) If Edge-TTS is temporarily blocked/rate-limited across all voices, fall back to gTTS.
-    Returns (duration_sec, words, used_voice).
-    """
-    candidates = build_voice_candidates(voice)
-    last_err = None
+@dataclass
+class NarrationBudget:
+    # Scoped to one render. A working voice can still narrate every scene.
+    edge_failures_left: int = 4
+    use_fallback: bool = False
 
-    for v_idx, cand in enumerate(candidates):
-        max_attempts = 2 if v_idx < 2 else 1
-        for attempt in range(1, max_attempts + 1):
+
+async def synth_scene(text: str, voice: str, rate: str, out_mp3: pathlib.Path,
+                      budget: NarrationBudget | None = None) -> tuple:
+    """Retry the requested voice once, then try other voices within the job budget."""
+    if budget is None:
+        budget = NarrationBudget()
+    candidates = build_voice_candidates(voice)
+    if not budget.use_fallback:
+        for attempt, cand in enumerate([candidates[0], *candidates]):
+            if budget.edge_failures_left <= 0:
+                break
+            if attempt:
+                await asyncio.sleep(1.2 if attempt == 1 else 0.4)
             try:
                 dur, words = await asyncio.wait_for(
-                    _synth_edge_once(text, cand, rate, out_mp3),
-                    timeout=18.0,
+                    _synth_edge_once(text, cand, rate, out_mp3), timeout=18.0,
                 )
-                if cand != voice:
-                    print(f"[tts] WARN: primary voice={voice} failed; succeeded with fallback={cand}")
                 return dur, words, cand
             except Exception as exc:
-                last_err = exc
-                print(
-                    f"[tts] WARN: edge-tts voice={cand} attempt={attempt}/{max_attempts} failed: {exc}",
-                    file=sys.stderr,
-                )
-                if attempt < max_attempts:
-                    await asyncio.sleep(1.2 * attempt)
-        # Brief pause before switching voice to avoid hammering the websocket endpoint
-        await asyncio.sleep(0.4)
-
-    # Last-resort zero-cost fallback so a Microsoft Edge-TTS outage never blocks video rendering
+                budget.edge_failures_left -= 1
+                print(f"[tts] Edge-TTS failed ({type(exc).__name__}), "
+                      f"remaining failure allowance={budget.edge_failures_left}", file=sys.stderr)
+    # Keep the same fallback for the rest of the scenes. Report a failed
+    # fallback rather than reusing a partial audio file from an earlier call.
     try:
-        print(f"[tts] WARN: all Edge-TTS voices failed ({last_err}); falling back to gTTS", file=sys.stderr)
         dur, words = _synth_gtts_fallback(text, voice, out_mp3)
-        return dur, words, "gtts-fallback"
-    except Exception as gtts_exc:
-        raise RuntimeError(f"All TTS engines failed. edge_tts={last_err}; gtts={gtts_exc}")
+    except Exception as exc:
+        raise RuntimeError("Narration unavailable from both speech providers") from exc
+    budget.use_fallback = True
+    return dur, words, "gtts-fallback"
 
 
 async def main() -> None:
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    narration_budget = NarrationBudget()
     payload = json.loads(base64.b64decode(os.environ["RENDER_PAYLOAD_B64"]).decode("utf-8"))
     max_duration = clamp_duration(payload.get("duration_seconds", 30))
     voice = str(payload.get("voice") or "en-US-AndrewNeural")
@@ -315,7 +314,7 @@ async def main() -> None:
         if not txt:
             continue
         seg_path = WORK_DIR / f"seg_{idx}.mp3"
-        seg_dur, seg_words, used_voice = await synth_scene(txt, active_voice, tts_rate, seg_path)
+        seg_dur, seg_words, used_voice = await synth_scene(txt, active_voice, tts_rate, seg_path, narration_budget)
         if used_voice and used_voice != "gtts-fallback":
             active_voice = used_voice
 
@@ -482,13 +481,14 @@ async def main() -> None:
         "maxDurationSec": max_duration,
         "templateType": template,
         "wordCount": len(merged_words),
+        "usedFallbackNarration": narration_budget.use_fallback,
         "cueCount": len(cues),
         "transcript": full_transcript,
         "scenes": scene_timings,
         "words": merged_words,
     }
     (MEDIA_DIR / "audio_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[tts] v3 requested_voice={voice} active_voice={active_voice} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} cues={len(cues)} bgm=studio_pad")
+    print(f"[tts] v3 requested_voice={voice} active_voice={active_voice} fallback={narration_budget.use_fallback} rate={tts_rate} final={final_dur:.2f}s scenes={len(scene_timings)} words={len(merged_words)} cues={len(cues)} bgm=studio_pad")
 
 
 if __name__ == "__main__":
