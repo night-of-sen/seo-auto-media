@@ -133,8 +133,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RENDER_JOB_ID: ${{ inputs.job_id }}
+          RENDER_SITE_ID: ${{ inputs.site_id }}
         run: |
           set -e
+          if [[ "$RENDER_SITE_ID" == globalfacthub || "$RENDER_JOB_ID" =~ ^vid-globalfacthub-[0-9]+-[0-9]+$ ]]; then
+            exec python3 -I -B scripts/gfh_release.py
+          fi
           MP4="/tmp/seo-render/${RENDER_JOB_ID}.mp4"
           if [ ! -f "$MP4" ]; then
             echo "Rendered MP4 not found: $MP4"
